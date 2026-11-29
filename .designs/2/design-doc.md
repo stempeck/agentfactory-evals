@@ -8,27 +8,33 @@ chosen on evidence. This design covers all four increments and details increment
 that runs a resumable cycle for `fable-implement` and reaches the first decision (does the next
 lower thinking level hold quality and save at least 25% of busy time).
 
-Three independent analyses shaped it. The architecture elevation returned **Frame-lift
-required**: a trial's start state is constructed, never cleaned. Each trial attempt gets a new
-factory container from an immutable image and a new private GitHub repository, both removed
-after the trial's raw bundle is sealed. The reason is that the list of places a factory keeps
-state belongs to agentfactory and changes with each pinned version, and `af` has no verb to
-empty the memory vault or the learned-data cache. The six dimension analyses were redone in that
-frame. The gap analysis found 36 gaps; the design closes the 20 feasible ones and the feasible
-parts of 15 more, and states the one that cannot be closed (deciding mechanically whether a
-formula edit "narrows a check").
+Three independent analyses shaped it, and a cross-review by the analyst then changed it. The
+architecture elevation returned **Frame-lift required**: a trial's start state is constructed,
+never cleaned. Each trial attempt gets a new factory container from an immutable image, whose
+repository has one remote, a local bare repository holding only the starting commit. The
+container can reach the model provider and nothing else: it holds no GitHub credential and no
+real `gh`, and web tools are denied by root-owned settings the agent cannot edit. The reason for
+construction is that the list of places a factory keeps state belongs to agentfactory and
+changes with each pinned version, and `af` has no verb to empty the memory vault or the
+learned-data cache. The six dimension analyses were redone in that frame. The gap analysis found
+36 gaps; the design closes the 20 feasible ones and the feasible parts of 15 more, and states
+the one that cannot be closed (deciding mechanically whether a formula edit "narrows a check").
 
 Nothing here has been run. No container runtime exists on the machine the design was written
-on, so the design starts with ten spikes, and no cycle starts until the required ones pass. The
-most important is whether a GitHub credential exists that cannot write outside a sandbox
-organisation: without one, a trial could open an issue on a real public repository, which the
-requirements forbid. Thirteen questions need the operator's answer before the parts they affect
-are built; they are listed under "Open questions for the operator" at the end of the Decisions
-Made section.
+on, so the design starts with spikes, and no cycle starts until the required ones pass. The
+first two are whether a factory image starts cleanly in a new container and whether an
+`af sling`-launched session runs unattended with only the subscription token. Fourteen questions
+need the operator's answer before the parts they affect are built; they are listed under "Open
+questions for the operator" at the end of the Decisions Made section. One of them is a departure
+from the wording of the requirements: threat 12 says the throwaway remote "has to be a GitHub
+repository", written when it was not known whether the formula accepts a plain-text task. It
+does, so this design uses a local remote and asks the operator to confirm.
 
-What the first decision can claim is limited, and the report says so every time: on these
-items, in these repositories, a loss smaller than about 35 points of pass rate is invisible to a
-10-item screen.
+What the first decision can claim is limited, and the report says so every time. The
+requirements say a loss under about 35 points of pass rate is invisible to a 10-item screen;
+the analyst's exact calculation puts the smallest drop a 10-item screen sees with 80% power
+nearer 58 points. The report therefore prints the value computed from the actual item count and
+measured disagreement rate, never a fixed figure.
 
 ## Constraints Respected
 All proposals respect the constraints captured in source.md:
@@ -37,17 +43,17 @@ All proposals respect the constraints captured in source.md:
 - C-WE-B: what the raw material shows — merged-or-closed is never a quality label; the grader has a second mechanical check (C2); items come from more than one repository; scope is measured (C3).
 - C-WE-C: the grader — C1 through the SWE-bench harness pinned at 5.0.2 using the checked interface, C2 hunk-pinning, C3 reported with no threshold; the runner is `af sling`, wait for `instance_end`, collect the diff; no general eval framework.
 - C-WE-D: instrument checks — rule `instrument-v1` requires the noise-floor pair, the planted-regression arm and the private history check before any candidate is judged.
-- C-WE-E: sizes — `rules.pairs_needed` reproduces the worked arithmetic and recalculates the item count from the measured disagreement rate; seed figures are starting values only.
+- C-WE-E: sizes — the worked arithmetic is kept as a regression test and labelled infeasible (a 0.35 drop cannot occur at a 0.2 disagreement rate in a paired design); sizing uses an exact McNemar test for quality and t for speed, from measured values; seed figures are starting values only.
 - C-WE-E2: what the screen uses — quality items from the some-but-not-all band, speed items, partial credit per trial, a no-formula row, contamination labels.
 - C-WE-F: the decision rule — four rules with ids, fixed in the manifest, evaluated only when every slot of a stage is closed; the sealed stage runs once; the live stage needs a stored prediction.
-- C-WE-G: sealing and placement — `plan` refuses a sealed item outside its stage; private items live under `$EVALS_PRO_DATA`; a repository's suite must pass in the trial image before admission.
-- C-WE-H: claim limits — every report and dashboard page carries the fixed claim-limit text and the repository list.
+- C-WE-G: sealing and placement — `plan` refuses a sealed item outside its stage; private items live under `$EVALS_PRO_DATA`; a repository's suite must pass in the trial image before admission; a comparison between two models is admitted only on items whose issue, fix and first publication are all later than both models' cutoffs.
+- C-WE-H: claim limits — every report and dashboard page carries the claim-limit text with the detectable drop computed from the actual item count, and the repository list.
 - C-WE-Z: later increments — the first decision is reached with the Markdown report alone; the loop and dashboard are increments 2 and 3.
 - C-SEED-1: native formats — one set of parsers reads seed files and the project's own bundles; nothing is converted.
 - C-SEED-2: accepted baseline — seed values are used as they stand; no component reconciles the two factories.
 - C-SEED-3: stopgap — every derived figure carries `origin`; after the noise-floor run `decide` reads measured values only; seed runs are never trial records.
 - C-SEED-4: nothing from `pro-data/` in tracked files — tracked records have no free-text field; fixture generators take no seed file; the privacy check also covers commit messages and pull-request bodies.
-- C-SEED-5: pre-push check — `./evals check-private`, one tracked marker file holding patterns and hashes; a cycle refuses to start unless the hook is installed.
+- C-SEED-5: pre-push check — `./evals check-private` with one tracked marker file of keyed digests, run by the hooks, by CI on every push and pull request, and required by a branch ruleset on `main`; a cycle refuses to start unless the ruleset is in place.
 - C-SEED-6: one setting — `EVALS_PRO_DATA`, read in one function, with no default beside the working directory.
 - C-SEED-7: passes without `pro-data/` — the `seed` test tier reports itself skipped and prints the skipped count.
 - C-SEED-8: host copy is the master — the harness reads `pro-data/` read-only except two subtrees for private items and their bundles, written on the host master copy.
@@ -60,17 +66,17 @@ All proposals respect the constraints captured in source.md:
 - C-T-3: improvement hook — `af up` is never run in a trial factory; the switch is asserted off; the formula digest is compared at start and end.
 - C-T-4: fidelity gate — the shipped default (on) is part of `posture_digest`; flags are recorded per trial.
 - C-T-5: watchdog and recovery — shipped settings in `posture_digest`; respawns read from the recovery log per trial.
-- C-T-6: infrastructure failures — status `invalid` with a class, decided by a written precedence rule; the attempt is replaced, never scored.
+- C-T-6: infrastructure failures — status `invalid` with a class, decided by a written precedence rule keyed to transcripts captured by fault injection; an unknown record shape is invalid, never finished; the attempt is replaced, never scored.
 - C-T-7: provider load — after the baseline pass, arms rotate within each item; a candidate is paired with the baseline repeat nearest in time.
 - C-T-8: context window — `configs.admit` compares the two context keys with the baseline's; `af sling` runs its own window gate and `--accept-window` is never passed.
 - C-T-9: sub-agents — the model of every sub-agent request is recorded; a sub-agent-only profile is its own configuration.
 - C-T-10: expected saving — a cycle does not open without a stored prediction per row.
 - C-T-11: where the time is — the per-step breakdown is in every report.
-- C-T-12: GitHub — the trial remote is a GitHub repository with the task as an issue on it.
-- C-T-13: repository state — one repository per trial attempt; a moved default branch is recorded and the diff is taken from the starting commit.
+- C-T-12: GitHub — DEPARTS FROM THE WORDING, pending operator question 12: the trial remote is a local bare repository and the task is plain text, because the formula accepts both and a GitHub remote keeps the merged fix reachable; `gh pr create` is answered by a stand-in that records it.
+- C-T-13: repository state — one local bare remote per trial attempt; a moved default branch is recorded and the diff is taken from the starting commit.
 - C-T-14: one session per agent — one agent, one factory, one trial; lanes are a manifest constant.
 - C-T-15: telemetry — recording is asserted on before launch; a bundle without step records is incomplete.
-- C-T-16: hindsight — three of the four channels are removed by construction; live reads are limited by an egress allow-list and detected by a scan for the item's forbidden references.
+- C-T-16: hindsight — all four channels are removed by construction: later refs (one-commit remote), earlier output and telemetry (new factory), live `gh` queries (no GitHub egress, a stand-in for `gh`); web tools are denied by root-owned settings, and a scan for forbidden references is the second layer.
 - C-T-17: hold constant — one function, `comparable`, owns the list; a mismatch voids a comparison per field.
 - C-DEC: operator decisions — taken as given: open-source agents only, `fable-implement` first, the subscription only, no fast mode, on-demand loop.
 - C-ENV: environment — no component reaches the production factory; `pro-data/` is reached only through the one setting.
@@ -88,21 +94,21 @@ in `source.md` and `synthesis-checklist.md`, held locally beside this file.
 |-------|------------------------------|------------------|--------------|-------------|
 | AC-1.1 | (held locally) requirements file L90-92; `source.md` heading AC-1.1 | (i) a new repository `agentfactory-evals` (ii) no copy of agentfactory's source (iii) installs a pinned version of open-source agentfactory (iv) records which one (v) only agents that ship with it are evaluated | (i) this repository (ii) `privacy.check-private` compares tracked files by digest against the pinned install's file list; formula text is kept only in the raw store (`store`) (iii) `agentfactory.pin` + image layers L0/L1 built by `constructor` (iv) the pin file, and `af_version`/`af_commit` in the trial record's `observed` block (`identity`) (v) agent registry generated at L1 build from the pin's shipped formulas (`constructor`), enforced by `configs.admit` | unit `test_no_agentfactory_source_tracked`; container `test_trial_record_carries_af_commit`; unit `test_registry_matches_pin` |
 | AC-1.2 | (held locally) requirements file L93-93; `source.md` heading AC-1.2 | (i) agents run in a container the project creates (ii) `af` is never installed or run on the host | (i) `constructor.start` creates one trial factory per attempt through `runtime` (ii) the `evals` shim never calls `af`; every `af` call goes through `runtime.exec`; behavioural test: a tripwire `af` first on the host PATH records zero invocations over the test suite and a short cycle (`doctor`, test tier `container`) | container `test_tripwire_af_never_invoked_on_host`; unit `test_af_calls_only_in_runtime_exec` |
-| AC-1.3 | (held locally) requirements file L94-96; `source.md` heading AC-1.3 | (i) never reads from, writes to or dispatches into a production factory (ii) never opens a pull request or issue on a real repository (iii) agents that open pull requests do so against a throwaway remote the project provides | (i) no component holds a production-factory path or credential; `rules.live-v1` only evaluates figures the operator supplies (ii) `github` preflight probes (trial token has no push right on the two real repositories and is refused on the probe repository); sandbox-confined credential type (spike S6); `collect` flags any `gh` write naming a repository outside the sandbox; `deliver` is the one sanctioned exception and uses a separate credential (iii) `constructor.start` creates a private, non-fork trial repository per attempt and points `origin` at it | spike S6; `doctor` preflight probes 1 to 3; container `test_trial_pr_lands_on_trial_repository` |
+| AC-1.3 | (held locally) requirements file L94-96; `source.md` heading AC-1.3 | (i) never reads from, writes to or dispatches into a production factory (ii) never opens a pull request or issue on a real repository (iii) agents that open pull requests do so against a throwaway remote the project provides | (i) no component holds a production-factory path or credential; `rules.live-v1` only evaluates figures the operator supplies (ii) a trial factory holds no GitHub credential and no real `gh`, and its egress is the model provider only, so a write to a real repository is impossible by construction; `deliver` is the one sanctioned exception, uses its own credential and never runs in a trial factory (iii) `constructor.start` creates a local bare remote per attempt as `origin`; the `gh` stand-in records the `pr create` (a departure from C-T-12's wording, operator question 12) | container `test_no_github_route_or_credential_in_trial`; container `test_gh_stand_in_records_pr_create_and_refuses_the_rest`; unit `test_deliver_never_called_from_a_trial` |
 | AC-1.4 | (held locally) requirements file L97-97; `source.md` heading AC-1.4 | (i) the script runs on Linux and macOS without extra tools installed (ii) its tests do too | (i) POSIX `sh` shim `evals` + control container; the only prerequisite is a container runtime (reading 2, operator to confirm); `doctor` lists each prerequisite (ii) test tier `unit` runs in the control image on both systems and in CI; tiers `container` and `seed` report themselves skipped when their prerequisite is absent (`cli test`) | CI matrix: `shim` and `unit` tiers on Linux and macOS; `./evals doctor` |
 | AC-1.5 | (held locally) requirements file L98-101; `source.md` heading AC-1.5 | (i) public and MIT-licensed (ii) nothing from the production factory or the private repository is committed: source code, issue/pull-request/review text, transcript, account id, factory configuration (iii) that material lives only in `pro-data/` | (i) existing LICENSE and repository visibility (ii) `schema` (no free-text field in any tracked record), `privacy.check-private` (hashed markers, local `pro-data/` fingerprint, runs on files, commit messages and pull-request bodies), fixture generators that take no seed file (iii) `settings.EVALS_PRO_DATA`; private items and their bundles written under it by `items` and `store` | unit `test_check_private_fails_on_planted_marker`; unit `test_records_have_no_free_text` |
 | AC-2.1 | (held locally) requirements file L105-106; `source.md` heading AC-2.1 | (i) a single script starts a cycle (ii) runs it with nobody present (iii) a cycle starts only when the operator runs the script | (i) `evals` shim → `cli run` → `cycle` (ii) no prompt anywhere (`doctor` refuses with a message instead); unattended agent session proven by spike S2 (iii) the repository installs no timer, cron entry or daemon; all intervals count cycles (`plan`) | spike S2; unit `test_run_with_stdin_closed`; unit `test_no_scheduler_installed` |
 | AC-2.2 | (held locally) requirements file L107-108; `source.md` heading AC-2.2 | (i) a cycle covers the entire evaluation set (ii) duration matters less than a true baseline | (i) `schema` cycle manifest lists every admitted item; `plan` schedules all of them; selectors filter a run and never alter the plan (`cli`) (ii) one lane by default (`plan`, manifest constant `lanes`) | unit `test_plan_covers_every_admitted_item` |
-| AC-2.3 | (held locally) requirements file L109-111; `source.md` heading AC-2.3 | (i) a cycle is incremental (ii) the operator can stop it at any time (iii) it stops by itself when the model reports the usage limit (iv) every finished trial is kept (v) the next run continues the same cycle from where it stopped (vi) no finished trial is ever run again | (i) `store`: one immutable record per attempt plus a write-ahead journal (ii) `cycle` signal handler: stop-now default, drain opt-in (iii) `cycle` stop detection: limit strings in transcript and pane, a canary request before each trial, a breaker on consecutive output-less attempts (iv) `store` records are never modified (v) `cycle.reconcile` + `plan` over existing records (vi) status `finished` is an allow-list and closes the slot; `plan.next_slots` never returns a closed slot | unit `test_kill_and_resume_repeats_no_finished_slot` (crash injected at each journal state); unit `test_limit_detectors_stop_normally` |
+| AC-2.3 | (held locally) requirements file L109-111; `source.md` heading AC-2.3 | (i) a cycle is incremental (ii) the operator can stop it at any time (iii) it stops by itself when the model reports the usage limit (iv) every finished trial is kept (v) the next run continues the same cycle from where it stopped (vi) no finished trial is ever run again | (i) `store`: one immutable record per attempt plus a write-ahead journal (ii) `cycle` signal handler: stop-now default, drain opt-in (iii) the in-container monitor reads the usage-limit record from the live transcript and tears the trial down, with auto-continue off; a canary request and a breaker are backstops (iv) `store` records are never modified (v) `cycle.reconcile` + `plan` over existing records (vi) status `finished` is an allow-list with a gap check and closes the slot; `plan.next_slots` never returns a closed slot | unit `test_kill_and_resume_repeats_no_finished_slot` (crash injected at each journal state); container `test_injected_usage_limit_tears_down_and_stops`; unit `test_gap_check_rejects_waited_out_limit` |
 | AC-2.4 | (held locally) requirements file L112-113; `source.md` heading AC-2.4 | (i) every item runs once under the baseline before any repeat or other configuration starts (ii) a cycle stopped early still holds a baseline across the whole set | (i) `plan` pass 1 (per stage), with a property test; `cli` refuses a non-baseline slot while a first-baseline slot is pending (ii) follows from (i): pass 1 is ordered first | unit property `test_no_slot_precedes_last_first_baseline` |
 | AC-2.5 | (held locally) requirements file L114-115; `source.md` heading AC-2.5 | (i) no arguments runs or resumes the default cycle (ii) arguments select agents, configurations and items (iii) a cap on spend or wall-clock can be passed (iv) there is none by default | (i) `cli` default action `run` (ii) `--agent`, `--config`, `--item` (iii) `--max-spend`, `--max-wall`, checked by `cycle` before each trial (iv) both default to unset (`settings`) | unit `test_cli_selectors_and_caps`; unit `test_no_cap_by_default` |
-| AC-3.1 | (held locally) requirements file L119-123; `source.md` heading AC-3.1 | (i) quality items, hard enough that the baseline does not always pass (ii) speed items, small real changes (iii) every item has a time cap per agent above that agent's measured floor (iv) a trial over the cap is a failure | (i) `items` field `item_kind=quality`, admitted through the pilot and the noise-floor band (`item_ops`) (ii) `item_kind=speed` (iii) `items.caps`, validated against the agent's floor (iv) `runners.wait` cap and hard ceiling; `graders` records `over_cap` as failed, unless a blocking infrastructure cause makes it invalid (`cycle` classification) | unit `test_cap_must_exceed_floor`; unit `test_over_cap_is_failed_unless_blocking_cause` |
+| AC-3.1 | (held locally) requirements file L119-123; `source.md` heading AC-3.1 | (i) quality items, hard enough that the baseline does not always pass (ii) speed items, small real changes (iii) every item has a time cap per agent above that agent's measured floor (iv) a trial over the cap is a failure | (i) `items` field `item_kind=quality`, admitted through the pilot and the noise-floor band (`item_ops`) (ii) `item_kind=speed`, with a suite short enough for the plan limit (iii) `item_ops` derives the cap per (agent, item) as the agent's floor plus three suite runs with a margin (iv) `runners.wait` cap and hard ceiling; `graders` records `over_cap` as failed, unless a blocking infrastructure cause makes it invalid (`rules` classifier) | unit `test_cap_includes_three_suite_runs`; unit `test_over_cap_is_failed_unless_blocking_cause` |
 | AC-3.2 | (held locally) requirements file L124-125; `source.md` heading AC-3.2 | (i) mechanically graded, no judge model in the baseline set (ii) each item carries tests that fail on the starting state and pass on the reference (iii) and tests that pass on both | (i) `graders` contains no model call (ii) item `grader.fail_to_pass` references (iii) item `grader.pass_to_pass` references | unit `test_grader_has_no_model_call`; unit `test_item_requires_both_test_groups` |
 | AC-3.3 | (held locally) requirements file L126-128; `source.md` heading AC-3.3 | (i) an item enters the set only after the reference result passes its grader and the starting state fails it (ii) that does not show the item is worth running; 3.4, 3.5 and 8.4 do | (i) `item_ops validate`, run in the grader's image and in L2 under the trial's egress policy; `items` admission is computed from the validation event (ii) pilot event (3.4), provenance fields (3.5) and the `agreement` record (8.4) are separate inputs to admission and to the `unproven` label | container `test_validate_reference_passes_start_fails` (grader image and L2) |
 | AC-3.4 | (held locally) requirements file L129-132; `source.md` heading AC-3.4 | (i) each candidate item is piloted on the baseline and on the cheapest quick configuration (ii) items both pass in the same time are dropped (iii) items both fail are dropped (iv) items the baseline passes some but not all of the time are the most informative; all-fail is as useless as all-pass | (i) `item_ops pilot` in a side cycle (ii)(iii) `items` admission rule over pilot events, with the drop reason recorded (iv) item selection uses pilot runs and published per-instance results; the noise floor is then measured on a fresh pair of baseline runs (`rules`), so selection and measurement do not share runs | unit `test_pilot_admission_rule`; unit `test_noise_pair_never_removes_items_it_measures` |
 | AC-3.5 | (held locally) requirements file L133-138; `source.md` heading AC-3.5 | (i) each item is a real issue with a real merged fix and real tests, never invented (ii) records where it comes from (iii) repositories differ in language, size and test tooling (iv) three kinds of source: other repositories where agentfactory has run, public sets, agentfactory's own history (v) cases where an agent's output was wrong, reworked or discarded are preferred | (i) `items.source` is required and references a dataset instance or a repository issue and fix commit; no generator exists (ii) `items.source` provenance fields (iii) `items` fields `language`, `repo_size_class`, `test_tooling`; the set report lists them (`report`) (iv) `items.source.kind` enum (v) `items.source.history_outcome`, a sortable field | unit `test_item_requires_provenance`; unit `test_set_report_lists_language_size_tooling` |
 | AC-3.6 | (held locally) requirements file L139-146; `source.md` heading AC-3.6 | (i) implementing agents: the change is correct, graded by held-back tests (ii) reviewing agents: real defects found and no false alarms, graded on changes with planted defects and clean changes (iii) root cause: the right location named, graded against the file and function the known fix touched (iv) design and plan: every acceptance criterion covered and every cited file and line real, by mechanical checks and by whether an implementing agent given the output passes the held-back tests | (i) `graders.implementing` (C1 through the pinned SWE-bench harness, C2, C3); `tdd-implement` does not ship and is out of scope (ii) `graders.reviewing` (increment 4) (iii) `graders.root_cause` (increment 4) (iv) `graders.design_plan` with a chained implementing trial (increment 4) | container spike S7 (C1); unit `test_c2_four_way_result`; increment 4: one test per later grader |
-| AC-3.7 | (held locally) requirements file L148-149; `source.md` heading AC-3.7 | (i) a trial cannot see later commits (ii) later pull requests (iii) later issues (iv) earlier trial output | (i) `constructor`: the trial repository is one commit with no later ref (ii)(iii) the trial repository holds only the task issue; the upstream repository stays readable on GitHub, so `collect` scans the trial's tool inputs and web-tool results for the item's `forbidden_refs` and voids a hit; the egress proxy closes every host except the model provider and GitHub (iv) `constructor`: a new factory and a new repository per attempt; canary test per channel (`doctor`) | container `test_isolation_canaries` (later ref, earlier output, vault note, mail, telemetry record); unit `test_forbidden_refs_scan_voids` |
+| AC-3.7 | (held locally) requirements file L148-149; `source.md` heading AC-3.7 | (i) a trial cannot see later commits (ii) later pull requests (iii) later issues (iv) earlier trial output | (i) `constructor`: the local bare remote and the repository hold one commit; a launch assertion checks that only ancestors of the start exist (ii)(iii) no GitHub egress, no real `gh`, web tools and connectors denied by root-owned managed settings; any web-tool, `mcp__` or non-`pr create` `gh` call voids the attempt; `collect` scans for the item's `forbidden_refs` as a second layer (iv) `constructor`: a new factory per attempt; canary test per channel (`doctor`) | container `test_isolation_canaries` (later ref, earlier output, vault note, mail, telemetry record, fetch of the upstream fix); container `test_web_tools_denied`; unit `test_forbidden_refs_scan_voids` |
 | AC-3.8 | (held locally) requirements file L150-151; `source.md` heading AC-3.8 | (i) each agent kind has a tuning set and a held-out set (ii) at least one whole repository is held out, with no item of it ever in tuning | (i) `items` `split.json` (ii) `split.json` names held-out repositories; unit test on `items` | unit `test_no_held_out_repository_item_in_tuning` |
 | AC-3.9 | (held locally) requirements file L152-157; `source.md` heading AC-3.9 | (i) no target count and no category list (ii) an item stays only while it meets 3.3, 3.4 and 3.5 (iii) a few such items beat many (iv) the set is unproven until it ranks configurations as full-size work does, and the dashboard says so (v) first increment `fable-implement` | (i) `rules.pairs_needed` computes sizes from measured noise; no quota in `schema` (ii) `items` lifecycle events (admit, retire with reason) (iii) same as (i) and (ii) (iv) `report` prints `set unproven` until an `agreement` record exists (v) the first cycle manifest | unit `test_item_lifecycle_events`; unit `test_report_says_unproven_without_agreement` |
 | AC-4.1 | (held locally) requirements file L161-162; `source.md` heading AC-4.1 | (i) configurations differ from the baseline in one factor at a time (ii) the factors are thinking level, model, sub-agent model, formula version | (i) `configs.admit` diffs the resolved environment maps and formula digests, not names (ii) `configs` field `changed_factor` enum; the no-formula row is a fifth, named kind outside this rule | unit `test_admit_rejects_two_factor_difference` (resolved maps, not names) |
@@ -157,7 +163,8 @@ The verdict applies to the carried-state part of the concern "a trial's score is
 configuration under test and nothing else". It is honoured in full.
 
 **The lift (Candidate 0).** A trial's start state is constructed, never cleaned: one factory
-per trial attempt from an immutable image, and one throwaway repository per trial attempt. The
+per trial attempt from an immutable image, and one throwaway remote per trial attempt (after
+cross-review, a local bare repository inside the trial factory, not a GitHub repository). The
 invariant is "nothing a trial can write is readable by another trial" (the assessment says
 "a later trial"; with more than one lane it has to cover a concurrent one too). Why it is
 required and not a preference, each point checked in the main context
@@ -193,9 +200,9 @@ If rung C also fails, no cycle runs. Trials built on different rungs are never c
 
 | Candidate | Taken? | Note |
 |---|---|---|
-| 1. Two GitHub credentials with disjoint reach | Yes, sharpened | Disjoint identities are not enough: the trial credential must be of a type GitHub itself refuses outside the sandbox organisation (spike S6) |
+| 1. Two GitHub credentials with disjoint reach | Superseded by cross-review finding C-1 | A trial factory now holds no GitHub credential at all, so there is nothing to scope. The one GitHub writer is the delivery step, with its own credential, outside any trial factory |
 | 2. Identity read from the run's own records | Yes | The assessment's one exception (request speed) does not hold on Claude Code 2.1.322, where transcripts carry it. Effort level is read from transcript request records, not from step records, which only echo the configured value |
-| 3. The task as text instead of an issue | No | The formula accepts it, but C-T-12 asks for an issue. Raised as an operator question |
+| 3. The task as text instead of an issue | Yes, after cross-review finding C-1 | The formula accepts inline text, and with a local remote its only `gh` call is `gh pr create`. This departs from the wording of C-T-12 and is operator question 12 |
 | 4. Private stores outside the checkout | Rejected | C-DEC fixes the location |
 | 5. `af telemetry compare` as the comparator | Rejected | It voids a comparison whose arms differ in model |
 
@@ -210,20 +217,24 @@ without reducing the quality of what it produces.
 
 Nothing below exists yet: the repository holds no code. Every name is a proposal. Detail beyond
 this section is in the dimension files, cited by decision id (D1.1 is `api.md`, D2 `data.md`,
-D3 `ux.md`, D4 `scale.md`, D5 `security.md`, D6 `integration.md`).
+D3 `ux.md`, D4 `scale.md`, D5 `security.md`, D6 `integration.md`). The dimension files were
+written before cross-review round 1 and were not rewritten: where one of them differs from this
+document (the GitHub trial repository, the sandbox credential, the issue as task carrier, the
+per-agent cap, unkeyed marker digests), this document governs.
 
 ### Overview
 
 The operator runs `./evals`. A small shell script checks for a container runtime and starts a
 control container, which holds all harness logic. For each planned trial the control container
 builds or reuses an image holding agentfactory at its pin, the item's repository at its starting
-commit and an initialised factory; creates a private GitHub repository holding that one commit
-and the task as an issue; starts a new factory container from the image; launches the agent
-with `af sling`; waits for the run to end; copies out the step records, telemetry report,
-transcripts and formula text as one sealed archive; removes the repository and the container;
-grades the collected diff; and writes one immutable result record. A planner orders trials so
-every item runs once under the baseline first. Decision rules fixed in the cycle's manifest are
-evaluated only when a stage is complete. A report is generated from the tracked records alone.
+commit and an initialised factory; starts a new factory container from the image, in which the
+repository's only remote is a local bare repository seeded with that one commit; launches the
+agent with `af sling`, giving the task as plain text; watches the run from a root-owned monitor
+the agent cannot touch; copies out the step records, telemetry report, transcripts and formula
+text as one sealed archive; removes the container; grades the collected diff; and writes one
+immutable result record. A planner orders trials so every item runs once under the baseline
+first. Decision rules fixed in the cycle's manifest are evaluated only when a stage is complete.
+A report is generated from the tracked records alone.
 
 ### Key Components
 
@@ -239,28 +250,47 @@ container CLI. It is the only holder of the runtime socket and never runs a mode
 version's test environment and runs its suite once, so dependency and build caches are in the
 image. L3 adds the item's starting tree as a single commit, the factory initialisation,
 `af install --agents`, the fixed posture, and the formula version under test, written into the
-factory's formula store as the last build step. Images are built before any credential exists
-and are never pushed.
+factory's formula store as the last build step. L3 also makes the trial tamper-resistant: a
+root-owned `/etc/claude-code/managed-settings.json`, an agent user with no `sudo`, a `gh`
+stand-in first on PATH with no real `gh` present, and a root-owned monitor. Images are built
+before any credential exists and are never pushed.
 
-**Trial factory.** One container per trial attempt from L3, on a network whose only exit is an
-egress proxy that allows the model provider and GitHub. No bind mount, no runtime socket, not
-privileged. Inputs are an allow-list (the `StartSpec`, hashed to `start_digest`). In it run the
-agent session and agentfactory's watchdog with shipped settings. `af up` is never run there,
-because with the pin's starter configuration it would start a manager and a dispatcher and turn
-the improvement hook on.
+**Trial factory.** One container per trial attempt from L3, on an internal network whose only
+exit is an egress proxy that allows the model provider's hosts and nothing else; the exact host
+list is frozen by a spike that records what a clean session contacts. No bind mount, no runtime
+socket, not privileged, no GitHub credential. Inputs are an allow-list (the `StartSpec`, hashed
+to `start_digest`). In it run the agent session, as a user with no `sudo`, and agentfactory's
+watchdog with shipped settings. `af up` is never run there, because with the pin's starter
+configuration it would start a manager and a dispatcher and turn the improvement hook on.
 
-**Trial repository.** One private, non-fork GitHub repository per attempt under a sandbox
-organisation, holding the starting state as one commit with a fixed author and date, and one
-issue carrying the task. Upstream references in the issue text are rewritten so they do not
-auto-link. Visibility is verified private before the push. It is removed after the bundle is
-sealed.
+**Managed settings.** The root-owned settings file is the highest-precedence scope and the
+agent cannot edit it. It denies `WebSearch`, `WebFetch` and every `mcp__*` tool, sets
+`CLAUDE_CODE_DISABLE_WEB_FETCH=1` and `CLAUDE_CODE_DISABLE_FAST_MODE=1`, and sets
+`autoContinueAtUsageLimit` to false. Web search runs on the model provider's side, so no egress
+rule can stop it; the deny rule is the control, and any attempt whose transcript shows a
+web-tool or `mcp__` call is void. These keys and their effect are facts about Claude Code taken
+from its documentation and from strings found in the pinned binary, not from a run: each has a
+probe in the format canary, and because Claude Code refuses to start on a managed file it cannot
+parse, the image build parses the file. If removing `sudo` stops `af` or the formula from
+working (spike S3), the fallback is to keep `sudo` and make the settings file immutable from
+the host side; if neither works, no cycle runs.
+
+**Trial remote.** One local bare repository per attempt, created inside the trial factory
+and seeded with the item's starting state as a single commit with a fixed author and date. It is
+the repository's only remote. A local bare remote passes every git step the formula runs,
+including default-branch detection (tested by the analyst, `rootcause_concern_8.md`). The task
+is the argument of `af sling`: the item's issue text with every GitHub URL, issue number and
+instance id removed. On that path the formula's only `gh` call is `gh pr create`. The `gh`
+stand-in records its arguments, prints a URL-shaped line and succeeds; every other subcommand is
+logged and fails, so an attempted live query leaves a record. The remote is discarded with the
+container.
 
 **Modules** (Python package `evals`, layered; a module imports only from lower layers):
 
 | Layer | Module | Owns |
 |---|---|---|
 | 0 | `settings`, `schema` | the one settings loader (including `EVALS_PRO_DATA`); every record, item, configuration, `StartSpec` and bundle-manifest schema with versions |
-| 1 | `parsers`, `plan`, `privacy`, `runtime`, `github`, `store` | native step records and transcripts by version; the pure planner; marker check, redaction and fingerprint; the only container-CLI calls; trial repositories, preflight probes and the delivery call; immutable records, the write-ahead journal, the run lock and bundle files |
+| 1 | `parsers`, `plan`, `privacy`, `runtime`, `github`, `store` | native step records and transcripts by version; the pure planner; marker check, redaction and fingerprint; the only container-CLI calls; the delivery pull request and the branch-ruleset read-back (never used by a trial); immutable records, the write-ahead journal, the run lock and bundle files |
 | 2 | `identity`, `items`, `configs` | what ran, read from the run's own records, plus `comparable`, busy time and volume; item records, the split manifest and admission computed from events; configuration records and `admit` |
 | 3 | `rules`, `constructor`, `graders`, `view` | sizes, `decide`, the end-of-trial classifier, `guard`, the verdict table and the promotion-rule simulation (all pure); images, `start`, launch assertions and `destroy`; C1, C2, C3 and later graders; the analysis container |
 | 4 | `runners`, `collect`, `report` | `af_sling` and `no_formula`; streaming members out and sealing; the Markdown report and the dashboard |
@@ -270,53 +300,67 @@ sealed.
 
 **Sequence of one trial** (`af_sling` runner):
 
-1. `github`: create the trial repository, verify it is private, push the starting commit, open the issue.
-2. `constructor.start`: create the trial factory from L3; log `gh` in from standard input; point `origin` at the trial repository; write the one model profile with fast mode forced off.
-3. `constructor` assertions, read from inside the container: vault empty; no step record; telemetry recording on; improvement switch off; no manager or dispatcher session; no API key, auth token or key helper in the launched session's environment; the egress probe (a package index and a non-allow-listed host must be refused).
-4. Launch: `af sling --agent <agent> --model <profile> --input-digest <sha256> "<trial issue URL>"`. `--accept-window` and `--reset` are never passed.
-5. `runners.wait`: poll the step records for `instance_end`; enforce the cap, the hard ceiling and the stall threshold.
-6. Stop the sessions; run `af telemetry report --agent <agent> --json` for each agent with records.
-7. `collect`: stream out the bundle members; fetch the delivered head and write the diff from the starting commit, excluding the paths agentfactory manages; redact injected secrets and scan; scan for the item's forbidden references; seal.
-8. `constructor.destroy`, which refuses an unsealed bundle: remove the repository, then the container.
-9. `graders`: grade the stored diff from the control container. `identity`: compute what ran. `rules`: classify how the trial ended. `store`: write the trial record and the grade record.
+1. `constructor.start`: create the trial factory from L3 with the subscription token in its environment; create the local bare remote from the starting commit and make it `origin`; write the one model profile.
+2. `constructor` assertions, read from inside the container: vault empty; no step record; telemetry recording on; improvement switch off; no manager or dispatcher session; no API key, auth token, key helper or GitHub token in the launched session's environment; no `sudo` for the agent user; the managed settings file parses; `git rev-list --all` holds only ancestors of the starting commit; the egress probe (GitHub, a package index and a search host must all be refused).
+3. Launch: `af sling --agent <agent> --model <profile> --input-digest <sha256> "<scrubbed task text>"`. `--accept-window` and `--reset` are never passed.
+4. The root-owned monitor tails every transcript and the step records at an interval well under the watchdog's 300-second silence timeout, and writes one terminal status to a root-owned file: done (`instance_end` and every Claude process exited), usage limit with its type, authentication, API error, stall, cap, or kill. On any status but done it tears the sessions down at once, before a watchdog nudge can act.
+5. On done, run `af telemetry report --agent <agent> --json` for each agent with records.
+6. `collect`: stream out the bundle members, including the `gh` stand-in's log and the proxy's log for the trial; write the diff from the starting commit, excluding the paths agentfactory manages; compare the transcripts with the monitor's root-owned mirror; redact injected secrets and scan; scan for the item's forbidden references; seal.
+7. `constructor.destroy`, which refuses an unsealed bundle: remove the container.
+8. `graders`: grade the stored diff from the control container. `identity`: compute what ran. `rules`: classify how the trial ended. `store`: write the trial record and the grade record.
 
 **Trial status.** `finished` is an allow-list: the run reached `instance_end`, or ran past its
-cap while busy with no blocking cause. Only `finished` closes a slot. `invalid` (a named
-infrastructure cause, a request whose speed is not the known normal value, a forbidden-reference
-hit, an incomplete bundle), `void` (what ran differs from what was requested) and `interrupted`
-keep their record and are replaced by a new attempt, up to `max_attempts_per_slot`.
+cap while busy with no blocking cause, and in either case no interval without a request in
+flight exceeds the pre-registered gap bound. The gap check catches a limit that was missed and
+waited out. Only `finished` closes a slot. `invalid` (a named infrastructure cause, a record
+shape the parser has no fixture for, a request whose speed is not the known normal value, a
+web-tool or `mcp__` call, a `gh` call other than `pr create`, a forbidden-reference hit, an
+incomplete bundle, a transcript that differs from the monitor's mirror), `void` (what ran
+differs from what was requested) and `interrupted` keep their record and are replaced by a new
+attempt, up to `max_attempts_per_slot`.
 
-**How a trial's end is classified.** Signals: `instance_end`; a pull request on the trial
-repository; mail the agent addressed to the supervisor, by subject class; session idle time; cap
+**How a trial's end is classified.** Signals: `instance_end`; a `pr create` recorded by the `gh` stand-in; mail the agent addressed to the supervisor, by subject class; session idle time; cap
 reached. `af` has no outbox verb: `af mail inbox --json` lists a recipient's unread mail, so the
 harness runs it as the provisioned (never started) supervisor identity in the trial factory after
 the run ends, where everything is still unread. How that identity is selected from outside a
 session is part of spike S3; if it cannot be, the signal is dropped and such an exit is
 classified by idle time and cap alone. Precedence: a blocking infrastructure cause (usage limit, authentication failure,
-endpoint unreachable beyond `infra_block_minutes`, respawn, container loss) makes the attempt
-`invalid`; a recovered retry is counted on the record and does not invalidate; an escalation
+endpoint unreachable beyond `infra_block_minutes`, an infrastructure-class respawn, container
+loss) makes the attempt `invalid`; a step-boundary hand-off is counted and does not invalidate; a recovered retry is counted on the record and does not invalidate; an escalation
 about the task is an agent outcome, graded on whatever diff exists; an over-cap run with no
-blocking cause is a failure. Precondition: the subject-class table matches the formula digest.
+blocking cause is a failure. The classifier is keyed to transcripts captured by a fault-injection spike (a local proxy that
+returns an overload error, a usage-limit error, an authentication error, a stalled first byte
+and a dropped stream), scrubbed and committed as fixtures per pinned Claude Code version. No
+error record is ever observed in a normal run, and the analyst found that none of 19 documented
+error texts matches agentfactory's own patterns, so without those fixtures the classifier has
+no tested source. Precondition: the subject-class table matches the formula digest.
 When it does not (a new formula version), `configs.admit` refuses the configuration until the
 table is regenerated.
 
-**Usage-limit stop.** Three detectors, any of which stops the run normally: limit strings in the
-attempt's transcript and pane capture, matching both wordings in use ("hit your … limit" in the
-documentation, "reached your … limit" in a shipped formula); a one-request canary on the same
-credential before each trial and after any attempt that ends without `instance_end`, run as a
-headless call in a short-lived container from L1 (never in the control container, which runs no
-model session); a breaker
-on two consecutive attempts with no model output in their final minutes. The detector records
-whether the session or the weekly limit was named. A canary that fails for a reason other than a
-limit (network, authentication) is an infrastructure block: it is retried for up to
-`infra_block_minutes`, and then the run stops with exit 3 and nothing further is spent. When none
-of the three recognises the limit, correctness still holds: the cut-off attempt never reaches `instance_end`, so it is never scored; the cost
-is at most two attempts before the breaker trips.
+**Usage-limit stop.** The monitor reads the live transcript for the usage-limit error record
+(its shape taken from the fault-injection fixtures) and tears the trial down on a hit, recording
+whether the session or the weekly limit was named. Two backstops stop the run when the record is
+missed: a one-request canary on the same credential before each trial and after any attempt
+that ends without `instance_end`, run as a headless call in a short-lived container from L1
+(never in the control container); and a breaker on two consecutive attempts with no model output
+in their final minutes. Auto-continue is switched off in the managed settings, because with it
+on an attempt cut off by the session limit resumes after the reset and reaches `instance_end`
+hours later; the gap check in `finished` catches that case if the switch fails. The watchdog's
+nudge matters for the same reason: it sends keystrokes into a pane that may be showing the limit
+menu, so teardown has to come first. A canary that fails for a reason other than a limit is an
+infrastructure block: it is retried for up to `infra_block_minutes`, then the run stops with
+exit 3. Whether the script may wait out a session limit is operator question 10; until
+answered it stops.
 
 **Grading (`fable-implement`).**
 
 - **C1, held-back tests.** The SWE-bench harness 5.0.2, run from the control container with a
-  run id unique to the attempt and grade number. Resolved is a pass. Unresolved and empty patch
+  run id unique to the attempt and grade number. The prediction is the agent's diff from the
+  starting commit minus every path in the item's held-back test patch: `fable-implement` writes
+  tests, and when its diff creates a file the test patch also adds, the harness's checkout of
+  the test files fails without stopping, so the held-back tests are silently not applied (the
+  analyst counts 17 such items in SWE-bench Verified). The agent's own test changes are kept as a
+  separate artefact for C2. A fixture reproduces the collision. Resolved is a pass. Unresolved and empty patch
   are fails. A container, pull or timeout error, or either failure flag, is a grade error: the
   stored diff is graded again and the trial is never re-run. A patch that does not apply is
   treated as a grade error once; if it repeats it is recorded as failed with that reason and
@@ -342,22 +386,37 @@ under the trial's egress policy; the suite passes on the starting state three ti
 trial image, or the item carries a known-failing list and a label; each fail-to-pass test is
 classified by how it fails on the starting state, and a build, import or collection failure
 labels the item `interface-coupled`, reported apart from quality comparisons; the pilot did not
-drop it.
+drop it. Admission records the suite's duration S, and the time cap belongs to the pair of
+agent and item: `cap = floor(agent) + N_full × S × margin`, with `N_full` the number of full
+suite runs the formula prescribes (3 for `fable-implement`: steps `preflight-tests`,
+`phase-7-verify-wide-sideways` and `run-tests`). A cap set only above the agent's floor would
+fail whole repositories with long suites. Speed items must have S under a plan limit, since a
+long suite dilutes any token-driven saving. Each item records three dates (issue created, fix
+merged, first public), and `configs.admit` refuses a comparison between two models unless every
+item's three dates are later than both models' cutoffs.
 
 **Decision rules.** Data with an id, named in the manifest, evaluated by `rules.decide` only
 when every slot of the stage is closed: `instrument-v1`, `screen-v1`, `live-v1`,
 `promotion-v1`, `agreement-v1`. The noise floor is measured on a fresh pair of baseline runs
 taken after the item set is fixed; that pair never removes an item from the decision it
-measures. The item count is recalculated from the upper confidence bound of the measured
-disagreement rate, with a floor of the source's 10, per item kind. For `promotion-v1` each term
-is defined over repeats (an item is passed by a configuration when it passes in a majority of
-its repeats; the time clause compares, per item, the candidate's median with the current best's
-fastest repeat and must hold on every item both ran), and the rule's operating characteristics
-are simulated from the measured noise and printed with every decision: the probability of
-promoting an identical candidate, and of promoting one truly 25% faster with no quality change.
-When the second is below one half, the report says the rule cannot promote on this set. Every
-promotion is also compared with the originally shipped baseline over all baseline trials
-accumulated on the same items, and a loss beyond `anchor_loss_max` blocks it.
+measures. Sizing does not reuse the requirements' formula as it stands: in a paired design the
+drop to detect cannot exceed the disagreement rate, so the worked example's inputs (a 0.35 drop
+at a 0.2 rate) cannot occur. Quality is sized with an exact McNemar test from the measured
+rate, and inputs with a drop above the rate are refused; speed is sized with t, from a paired
+standard deviation measured on runs that did not select items; each item kind is sized
+separately. The worked example stays as a regression test of the arithmetic, labelled
+infeasible. Operating characteristics are simulated from the measured noise and printed before
+the first trial and with every decision, for `screen-v1` as well as `promotion-v1`: the
+probability of passing an identical candidate, and of passing one truly 25% faster with no
+quality change. The analyst's calculation is that the screen rule as worded rejects an equally
+good candidate 21 to 44% of the time and passes a truly faster one only 18 to 32% of the time;
+the simulation replaces those figures with ones from the project's own noise, and when the
+second probability is below one half the report says the rule cannot decide on this set. For
+`promotion-v1` each term is defined over repeats (an item is passed by a configuration when it
+passes in a majority of its repeats; the time clause compares, per item, the candidate's median
+with the current best's fastest repeat and must hold on every item both ran). Every promotion
+is also compared with the originally shipped baseline over all baseline trials accumulated on
+the same items, and a loss beyond `anchor_loss_max` blocks it.
 
 **The report.** One table per agent as the source's "What a run produces", the verdict from a
 closed decision table (the three verdicts plus named non-verdicts such as "no change worth
@@ -366,13 +425,20 @@ acting on", "instrument not fit" and "comparison void"), results per repository,
 interrupted counts by cause with the elapsed time at invalidation, escalation rate, respawns
 and fidelity flags per configuration, and the per-step breakdown.
 
-**Privacy wall.** Tracked records have no free-text field. `./evals check-private` runs from the
-pre-push and commit-message hooks and before any pull-request body is sent: structural patterns
-in clear and private identifiers as SHA-256 digests in one tracked file; where `pro-data/`
-exists, a local untracked fingerprint of its text (hashed line shingles) catches copies and
-near-copies; no file under `results/` may be modified or deleted; no tracked file may be an
-agentfactory source or formula file. A cycle refuses to start unless `core.hooksPath` points at
-the tracked hook directory.
+**Privacy wall.** Tracked records have no free-text field. `./evals check-private` scans the
+tree, the commit messages and author fields of a pushed range, and any pull-request or issue
+body before it is sent. Markers in the one tracked file are structural patterns in clear and
+private identifiers as HMAC-SHA-256 digests, keyed with a secret held outside the repository
+and as a CI secret; an unkeyed digest of a low-entropy identifier can be reversed by brute
+force. Where `pro-data/` exists, a local untracked fingerprint of its text catches copies and
+near-copies. No file under `results/` may be modified or deleted, and no tracked file may be an
+agentfactory source or formula file. The check runs in three layers. Hooks are the first, and
+they do not cover agents: agentfactory points every agent session's `core.hooksPath` at its own
+hook directory, which has no pre-push hook, so a tracked pre-push hook never runs for an
+agent's push. CI therefore runs the check on every push and pull request, and the operator adds
+a branch ruleset on `main` once that requires a pull request and that check. `doctor` reads the
+ruleset back and a cycle refuses to start without it. A push to another branch is still public
+before CI sees it; that residual is stated.
 
 **Improvement loop (increment 3).** After the stage decisions, `view` builds an analysis
 container from L1 holding copies of the tuning-set bundles of the current best configuration,
@@ -396,8 +462,8 @@ step, whose candidate enters the next cycle's manifest; a cycle never reads a ca
 produced from its own results.
 
 Build order (critical path to the first cycle): operator prerequisites → shim, control image,
-test tiers → `privacy` → pin, L0, L1, spike S1 → `runtime`, `github`, `constructor`, spikes S2,
-S5, S6 → `af_sling`, `collect`, spikes S3, S4 → `parsers`, `identity` → `graders`, spike S7 →
+test tiers → `privacy` → pin, L0, L1, spike S1 → `runtime`, `constructor`, spikes S2 and S5, the
+managed-settings probes → `af_sling`, `collect`, spikes S3, S4 → `parsers`, `identity` → `graders`, spike S7 →
 environment recipe, L2, L3, spike S8, first items → `cycle`, `report` → `view`, spike S9 → the
 split manifest and the sealed stage. `schema`, `store`, `plan` and the pure rules proceed in
 parallel from the second step.
@@ -406,8 +472,8 @@ Everything synthesis added beyond the dimension files:
 
 | Addition | Owning component | Phase that builds it | Files it edits |
 |---|---|---|---|
-| Egress preflight probe, result stored on the trial record | `constructor` | 2 | new: `src/evals/constructor.py` |
-| Issue-text rewriter that stops upstream references auto-linking; private-visibility check before push | `github` | 2 | new: `src/evals/github.py` |
+| Egress preflight probe (GitHub, a package index and a search host must be refused), result stored on the trial record | `constructor` | 2 | new: `src/evals/constructor.py` |
+| Task-text scrubber (GitHub URLs, issue numbers, instance ids removed); the local bare remote; the `gh` stand-in | `constructor` | 2 | new: `src/evals/constructor.py`, `docker/trial/gh` |
 | Usage canary request before each trial | `cycle` (calls `runtime`) | 7 | new: `src/evals/cycle.py` |
 | End-of-trial classifier with precedence, and the subject-class table keyed by formula digest | `rules` | 4 | new: `src/evals/rules.py`, `src/evals/data/end-classes.json` |
 | `grade` as its own record kind | `schema`, `store` | 3 | new: `src/evals/schema.py`, `src/evals/store.py` |
@@ -426,6 +492,14 @@ Everything synthesis added beyond the dimension files:
 | Invalid-rate and escalation-rate reporting | `report` | 7 | `src/evals/report.py` |
 | `pro-data/` text fingerprint, commit-message hook, hooks-path preflight | `privacy`, `doctor` | 1 | new: `src/evals/privacy.py`, `.githooks/` |
 | Settings `infra_block_minutes`, `pair_gap_max_s`, `anchor_loss_max`, `c2_pass_threshold`, `suite_green_runs` | `settings` | 1 | new: `evals.toml`, `src/evals/settings.py` |
+| Root-owned managed settings (web tools and connectors denied, auto-continue off, fast mode off); agent user without `sudo` | `constructor` (L3 build) | 2 | new: `docker/trial/managed-settings.json`, `docker/factory.Dockerfile` |
+| Root-owned in-container monitor with a transcript mirror | `runners` | 4 | new: `src/evals/monitor.py` |
+| Fault-injection spike and its per-version transcript fixtures | `doctor`, `parsers` | 4 | new: `tests/instrument/fault_proxy.py`, `tests/fixtures/transcripts/<version>/` |
+| Gap check in `finished`; void on a web-tool, `mcp__` or non-`pr create` `gh` call | `rules`, `identity` | 4 | `src/evals/rules.py`, `src/evals/identity.py` |
+| C1 prediction minus test-patch paths, with a collision fixture | `graders` | 5 | `src/evals/graders.py`, `tests/fixtures/` |
+| Suite duration S, the per-(agent, item) cap formula, the three item dates and the cross-model date rule | `item_ops`, `items`, `configs` | 6 | `src/evals/item_ops.py`, `src/evals/items.py`, `src/evals/configs.py` |
+| Exact McNemar and t sizing; simulation of `screen-v1` | `rules` | 3 | `src/evals/rules.py` |
+| Keyed marker digests; the privacy check in CI; branch-ruleset read-back | `privacy`, `github`, `doctor` | 1 | `src/evals/privacy.py`, `.github/workflows/ci.yml` |
 
 None of these adds an import that the three "imports no" statements above forbid: the
 classifier, the simulation, the verdict table and the anchor comparison are pure functions in
@@ -462,14 +536,15 @@ last line is machine-readable:
 `STOP reason=<complete|operator|usage_limit|cap_spend|cap_wall|instrument_not_fit|fault> cycle=<id> done=<n>/<m>`.
 
 Stopping: the first interrupt records the in-flight attempt `interrupted`, seals what it wrote,
-and removes its factory and repository. Creating the file `var/stop-after-trial` drains instead.
+and removes its factory. Creating the file `var/stop-after-trial` drains instead.
 On every start the journal is reconciled: a trial factory whose run reached `instance_end` with
 no record is collected and graded; one still running is adopted; one exited or missing is
-recorded `interrupted`; a trial repository with no factory is removed.
+recorded `interrupted`.
 
 Settings come from environment variables, then the git-ignored `evals.local.toml`, then the
 tracked `evals.toml`. Secrets are files named by settings: `EVALS_CLAUDE_TOKEN_FILE`,
-`EVALS_SANDBOX_TOKEN_FILE`, and `EVALS_DELIVERY_TOKEN_FILE`, which only the delivery step reads.
+`EVALS_PRIVACY_KEY_FILE`, and `EVALS_DELIVERY_TOKEN_FILE`, which only the delivery step reads.
+No setting carries a GitHub credential into a trial.
 
 ### Data Model
 
@@ -505,7 +580,8 @@ contamination); `raw` (bundle hash and size).
 **Local, git-ignored:** `var/raw/<cycle>/<trial_id>.tar.xz`, one sealed archive per attempt with
 a manifest of members and hashes: native step records of every agent, `report.<agent>.json`,
 the whole transcript tree, the formula text that ran, the recovery and fidelity logs, the
-delivered diff and pull-request metadata, and `start-spec.json`. Grader output is a second
+delivered diff, the `gh` stand-in's log and recorded `pr create` arguments, the monitor's
+mirror, the proxy log for the trial, and `start-spec.json`. Grader output is a second
 archive. `var/journal/<cycle>.jsonl` is the write-ahead journal. Bundles of private items go
 under `$EVALS_PRO_DATA/raw/`. Candidate formula text is `var/raw/formulas/<digest>.toml`.
 
@@ -529,11 +605,11 @@ with none.
 | T7 Data × Security: native bundles against credential removal; where private bundles live | Exact secret values and credential-shaped strings are replaced by a counted placeholder, then the bundle is scanned again; private-item bundles go under `$EVALS_PRO_DATA/raw/` | "Nothing stored contains a credential" is absolute; a placeholder changes no field a parser reads |
 | T8 Data × Integration: identity from the run's records against a runner that writes none | The required identity set depends on the runner; the no-formula row's agentfactory fields are null by definition and its prompt-template digest stands in for the formula digest | A factory around the bare model would not be "no formula" |
 | T9 UX × Scale: "stop at any time" against a wasted attempt | Stop now by default; drain as the opt-in; time and token projections print "unknown until measured" | The wording is about the operator's control; a seed-derived figure is a floor, not an estimate |
-| T10 UX × Security: setup friction | No override flag; `doctor` names each missing piece and its remedy | The failure prevented is an issue filed on a real repository, which cannot be undone |
+| T10 UX × Security: setup friction | No override flag; `doctor` names each missing piece and its remedy. After cross-review the setup is smaller: no sandbox organisation or trial credential, but a privacy key and a branch ruleset on `main` | The failures prevented cannot be undone once public |
 | T11 UX × Integration: one unattended command against a spike that must come first | `run` makes the spike record itself when none exists for the current pins and stops with exit 2 if a required spike fails | One command, and no cycle on an unproven construction |
-| T12 Scale × Security: lanes against one sandbox credential | One lane by default; with more, the scheduler never runs two trials of one source repository at once; a token per trial repository is the stronger form once verified | What a trial can see matters, whoever wrote it |
+| T12 Scale × Security: lanes | One lane by default. After cross-review each trial's remote is local to its own container, so concurrent trials cannot read each other's repository; lanes remain a manifest constant because concurrency changes timing | What a trial can see matters, whoever wrote it |
 | T13 Scale × Integration: construction and a second environment against cycle length | Accept the cost; content-keyed image caches make it mostly one-off, and the measured span excludes it | Duration ranks below a true baseline |
-| X1 Security × Integration (direct): the agent must reach GitHub, and a trial must see nothing later than its start | An egress allow-list (model provider and GitHub only) plus a scan of every tool input and web-tool result for the item's forbidden references, which voids a hit; path-level filtering is held ready if the scan reports hits | The upstream repository is on the same host as the trial repository, so no host-level rule separates them. The residual is stated: GitHub reads are detected after the fact, not prevented |
+| X1 Security × Integration (direct): the agent must reach GitHub, and a trial must see nothing later than its start | Resolved by cross-review finding C-1: the premise was wrong. The formula accepts a plain-text task and works against a local bare remote, and its one remaining `gh` call is answered by a stand-in. The trial factory's egress is the model provider only; web tools are denied by managed settings; the forbidden-reference scan stays as a second layer | Detect-and-void over GitHub reads was a deny-list on the channel that decides the quality grade. Residual: the model's own memory of a public fix, which no network rule reaches |
 | N1 API × UX: none | No action | Every operator action is a command, flag or setting of the API; the drain file changes no stored data |
 
 ## Cross-Perspective Conflicts
@@ -542,10 +618,10 @@ The three analyses ran without sight of each other. Each pair was checked.
 
 | Finding Source | Finding | Conflicts With | Nature | Resolution |
 |---|---|---|---|---|
-| Elevation | Candidate 1: two credentials with disjoint reach make a real-repository write impossible | Security D5.2 | tension | Sharpened: disjoint identities are not enough, since a classic token of any identity can open an issue on any public repository (GitHub behaviour, external). The trial credential must be a type GitHub refuses outside the sandbox organisation; spike S6 and three preflight probes decide it, and no cycle starts until they pass |
+| Elevation | Candidate 1: two credentials with disjoint reach make a real-repository write impossible | Security D5.2 | superseded | A trial factory holds no GitHub credential and cannot reach GitHub, so a write to a real repository is impossible by construction. `deliver` keeps its own credential and never runs in a trial factory |
 | Elevation | Candidate 2's exception: request speed is visible only through telemetry | Data D2.3 | conflict | The code supports Data: 2.1.322 transcripts carry speed on every response record. The exception is dropped |
 | Elevation | Candidate 2 reads `effort_level` from step records | Gap 6 | conflict | Step records echo the configured value. Effort is read from each transcript request record; the step-record field is kept only as a cross-check |
-| Elevation | Candidate 3: the task as text | Integration D6.5 | tension | Not adopted. The issue on the trial repository stays, as C-T-12 words it. Operator question 12 |
+| Elevation | Candidate 3: the task as text | Integration D6.5 | conflict | Adopted after cross-review. Integration D6.5 chose an issue on a GitHub trial repository; that choice is reversed. Operator question 12 states the departure from C-T-12's wording |
 | Elevation | Candidate 0 assumed the bootstrap ends at factory initialisation | Integration D6.2 (L3) | tension | It also provisions two agents and a telemetry backend. Spike S1 inventories what runs in a container started from L3; `af up` is never run; the launch assertions check for a manager or dispatcher session |
 | Elevation | The invariant says "a later trial" | Scale D4.1 lanes | tension | Read as "another trial"; see T12 |
 | Gap Analysis | Gap 8: an interrupted trial is "never resumed" | UX D3.3 reconciliation (adopt a trial still running) | conflict | Adoption kept: a trial factory that kept running was not disturbed, and adopting it only re-attaches the waiter. A factory that exited is `interrupted`. The clause is listed under Clauses declined |
@@ -576,6 +652,27 @@ The three analyses ran without sight of each other. Each pair was checked.
 No prior design exists for this repository (`.designs/` held only this issue), so there are no
 prior-design rows to check.
 
+### Cross-review round 1: the analyst's findings
+
+The analyst (`rootcause-all`) reviewed this document against its own 21-concern analysis
+(`.analysis/2/`). Both CRITICAL and all seven HIGH findings are incorporated. Claims that could
+be checked against code on this machine were checked before the change; the rest rest on the
+analyst's evidence files and are tied to a spike.
+
+| Finding Source | Finding | Conflicts With | Nature | Resolution |
+|---|---|---|---|---|
+| Cross-review C-1 | The GitHub trial remote is not needed, and keeping it makes hindsight a deny-list | Security D5.2, D5.4; Integration D6.5; this document's X1 | conflict | Adopted: local bare remote, `gh` stand-in, plain-text task, model-provider-only egress. Removes the sandbox organisation, spike S6, the per-attempt GitHub repository and the Critical risk of a write to a real repository. Checked here: the formula's inline input form and its `gh` calls outside pull-request mode |
+| Cross-review C-2 | Web tools and connectors are not denied, and a proxy cannot stop server-side search | Integration D6.7 (settings "as shipped") | conflict | Adopted: root-owned managed settings, an agent user without `sudo`, a void rule for any web-tool or `mcp__` call, a probe per key. Checked here: the agent user has passwordless `sudo` in agentfactory's base image. The settings keys are external facts |
+| Cross-review H-1 | The usage-limit stop ignores auto-continue and the watchdog's nudge | Scale D4.5 | conflict | Adopted: auto-continue off, an in-container monitor that tears down before the 300-second nudge, the limit type recorded, a gap check in `finished`. The earlier claim that a cut-off attempt never reaches `instance_end` was wrong under auto-continue and is removed |
+| Cross-review H-2 | The sizing formula's inputs are infeasible and the printed claim limit overstates what the screen sees | Scale D4.4 | conflict | Adopted: exact McNemar and t sizing, simulation of `screen-v1`, a computed claim limit. Checked here: at 10 pairs and a 0.35 drop, exact power is about 0.25 |
+| Cross-review H-3 | The C1 prediction does not drop the test patch's paths | Integration D6.4 | conflict | Adopted, with a collision fixture; spike S7 confirms the harness behaviour |
+| Cross-review H-4 | The time cap ignores each item's suite time | Data D2.5 (`caps` per agent) | conflict | Adopted: the cap belongs to (agent, item) and includes three suite runs. Checked here: the three full-suite steps in the formula |
+| Cross-review H-5 | The privacy wall is unkeyed and client-side, and agentfactory bypasses the client side | Security D5.5 | conflict | Adopted: keyed digests, CI on every push, a branch ruleset read back by `doctor`. Checked here: this session's own git environment redirects `core.hooksPath` to a directory with no pre-push hook |
+| Cross-review H-6 | The infrastructure classifier has never seen an error record | this document's end-of-trial classifier | conflict | Adopted: a fault-injection spike and per-version fixtures; an unknown shape is invalid |
+| Cross-review H-7 | Cross-model rows on pre-cutoff items contradict the requirements | Integration D6.10 (label only) | conflict | Adopted: a date rule that filters, not labels; a separate post-cutoff set is needed before any cross-model row, which is operator question 14. The first decision compares two levels of one model and is unaffected |
+| Cross-review L-4, L-6 | The weakest profile is needed in increment 1; only infrastructure-class respawns should invalidate | Implementation Plan; the classifier | tension | Adopted, though LOW: both are defects of this document |
+| Cross-review L-1, L-2, L-3, L-5 | Fidelity gate on or off; sub-agent model forced in every profile; tamper evidence; the item's own image as the base | Integration D6.7, D6.2 | tension | Not incorporated in this round, which covers CRITICAL and HIGH. L-3 is partly delivered by the monitor's mirror. The other three are open for round 2 |
+
 ## Decisions Made
 
 | Decision | Options Considered | Chosen | Rationale | Reversibility |
@@ -590,14 +687,18 @@ prior-design rows to check.
 | Items in the repository | a record that references its source with hashes; vendored dataset rows; no local record; generated items | Reference records. "Items from public repositories are committed" is met by committing the record, not the third-party text | The dataset licence is not verified; admission and lifecycle need a record | Moderate |
 | Where formula text lives | digests tracked, text in the raw store and at promotion in a pull request on agentfactory; a tracked patch; tracked full text; a fork branch per candidate | Digests tracked, text local until promotion | agentfactory is AGPL-3.0 and this repository is MIT; a fork branch would publish text generated from tuning bundles before any check. An unpromoted candidate is lost with the machine, which the requirements accept for raw material | Easy to relax, Difficult to tighten |
 | Grader for public items | the SWE-bench harness 5.0.2 from the control container; the project's own runner; a hosted service; grading inside the trial factory | The pinned harness, with the interface as checked on 2026-11-29 | The requirements name it; the recalled interface is out of date | Moderate |
-| GitHub credential for trials | the operator's token with a URL check; a sandbox identity with a classic token; a token confined to a sandbox organisation; a GitHub App minting one token per trial; no GitHub | A token confined to a sandbox organisation, conditional on spike S6; the App as the upgrade when lanes exceed 1 | The operator's token has admin on both real repositories; a classic token can still write to public repositories elsewhere | Easy to tighten |
-| Hindsight over the network | detect and void; that plus a host allow-list; that plus path-level filtering; no egress but the model provider | Detect and void plus a host allow-list | The agent must reach GitHub to open its pull request; path-level filtering is unverified and changes the agent's environment | Easy between cycles |
-| Task carrier | an issue on the trial repository; inline text; a problem file in the worktree | An issue on the trial repository | The wording of C-T-12 and the path daily work takes; a problem file could enter the agent's diff | Easy between cycles |
+| GitHub credential for trials | the operator's token with a URL check; a sandbox identity with a classic token; a token confined to a sandbox organisation; a GitHub App minting one token per trial; no GitHub at all in a trial | No GitHub at all in a trial (changed in cross-review round 1) | With a local bare remote and a `gh` stand-in a trial needs no credential, so a write to a real repository is impossible by construction and no operator setup is needed | Easy |
+| Hindsight over the network | detect and void; that plus a host allow-list including GitHub; that plus path-level filtering; no egress but the model provider | No egress but the model provider, web tools denied by managed settings, and the scan as a second layer (changed in cross-review round 1) | The earlier objection, that the agent must reach GitHub, was wrong. Web search runs server-side, so it is closed by a deny rule, not by the proxy | Easy between cycles |
+| Task carrier | an issue on a GitHub trial repository; inline text; a problem file in the worktree | Inline text, scrubbed of GitHub URLs, issue numbers and instance ids (changed in cross-review round 1) | It removes GitHub from the trial. Cost: the run takes the formula's inline branch, not the issue branch daily work takes; that is the same for every configuration. Departs from C-T-12's wording | Easy between cycles |
 | What runs in a trial factory | the agent session and the watchdog; the agent session only; everything `af up` starts | Agent session and watchdog, started without `af up` | Recovery then behaves as in daily work; `af up` would start a manager and a dispatcher and turn the improvement hook on. Reduced confidence: that the watchdog runs without `af up` is unverified (spike S3) | Moderate |
 | The no-formula row | a headless session outside any factory; `af sling` with a carrier formula; a session inside an initialised factory | Headless, outside any factory, named `no_formula`, at the baseline's model and thinking level | "No formula" is then true of the whole environment. Verdict 3 is judged on C1 only | Easy |
 | Order of trials | a baseline pass then rotated rounds; a baseline pass then a seeded random order; one profile after another; adaptive stopping | Baseline pass then rotated rounds, scoped to a stage | Deterministic, so a resumed cycle and a test agree; breadth first and interleaving both hold | Moderate |
 | Noise floor | measured on the runs that also select items; measured on a fresh baseline pair after the set is fixed | A fresh pair | Selecting on the measurement pushes the measured disagreement rate towards 1 and the item count towards 50 | Moderate |
-| Usage-limit detection | limit strings and a breaker; a usage query; a budget flag; adding a canary request | Limit strings in both wordings, a canary request, and a breaker; `finished` as an allow-list | The signal is undocumented; with an allow-list a missed limit costs attempts, never validity | Easy |
+| Sizing statistics | the requirements' formula recomputed from measured values; an exact McNemar test for quality and t for speed | Exact tests; the worked example kept as a labelled regression test (cross-review round 1) | The formula's inputs are infeasible in a paired design and its claim limit overstates what the screen sees | Difficult |
+| Time cap | per agent, above its floor; per (agent, item), adding the item's suite time | Per (agent, item) (cross-review round 1) | The formula runs the full suite three times, and suites differ by more than an order of magnitude across repositories | Moderate |
+| Cross-model comparisons on pre-cutoff items | allowed with a label; refused | Refused by `configs.admit` (cross-review round 1) | The requirements restrict older items to same-model comparisons | Easy |
+| Web tools and connectors in a trial | as shipped; denied by root-owned managed settings with the agent user unable to edit them | Denied (cross-review round 1) | Server-side search bypasses any egress rule; an in-container setting is editable by an agent with `sudo` | Easy |
+| Usage-limit detection | limit strings and a breaker; a usage query; a budget flag; an in-container monitor on the live transcript with auto-continue off | The monitor, with the canary and breaker as backstops and a gap check in `finished` (changed in cross-review round 1) | The limit has to be acted on before the watchdog's nudge, and an auto-continued attempt would otherwise be scored | Easy |
 | Stopping | stop now; drain; pause and continue the same trial | Stop now by default, drain as the opt-in | A paused trial's times span the pause, which is a stall | Easy |
 | Reconciling after a crash | adopt a trial still running; destroy every unfinished trial | Adopt one still running, collect one that finished unobserved, mark one that exited `interrupted` | The trial factory was not disturbed by the control container's death; destroying it wastes the spend | Easy |
 | Who commits result records | the operator; the script, locally; the script, with a push | The operator | A push to an unprotected public default branch with nobody present needs a person | Easy |
@@ -607,7 +708,7 @@ prior-design rows to check.
 | Where the sealed stage and the split are built | increment 3, with the held-out set; increment 1 | Increment 1 | The first decision's rule has a sealed stage, and the requirements say that decision does not need the loop. This moves a placement from the source's increment table | Easy |
 | Where the no-formula runner is built | increment 1; increment 2 | Increment 2, with the other configurations | The source's count of runs for the first experiment does not include it. This narrows "always included" to cycles from increment 2 on, and is operator question 5 | Easy |
 | Dashboard | one self-contained HTML file; a CDN chart library; a vendored library; a local web application | One self-contained file with inline SVG | It must open from disk with no service and no network | Easy |
-| Privacy marker file | patterns in clear and private values as hashes; private literals in clear; a git-ignored list; `.gitignore` alone | Patterns and hashes in one tracked file, plus a local fingerprint of `pro-data/` text | A file of literals would publish what it guards. A low-entropy production path is disclosed by listing it even as a hash, which the operator must accept or drop (question 13) | Moderate |
+| Privacy marker file | patterns in clear and private values as unkeyed hashes; keyed digests with the key outside the repository; private literals in clear; a git-ignored list; `.gitignore` alone | Keyed digests in one tracked file, checked by hooks, by CI and by a required ruleset, plus a local fingerprint of `pro-data/` text (changed in cross-review round 1) | An unkeyed digest of a low-entropy identifier can be reversed; hooks do not run for agent pushes | Moderate |
 
 ### Open questions for the operator
 
@@ -616,7 +717,7 @@ Each blocks only the part named. Until answered, the design takes the reading sh
 | # | Question | Reading taken until answered | Blocks |
 |---|---|---|---|
 | 1 | Is a container runtime an allowed prerequisite under "without extra tools installed"? | Yes | everything |
-| 2 | Will you create a sandbox GitHub organisation, a credential confined to it, and a public probe repository outside it? May a private item's source go to a private trial repository there? | Sandbox required; private items refused | the first trial; private items |
+| 2 | Will you add a branch ruleset on `main` of this repository (a pull request and the privacy check required) and provide the privacy key as a file and as a CI secret? | Required: a cycle refuses to start without the ruleset | the first cycle |
 | 3 | Is breadth-first scoped to a stage, so the sealed set is not run while items are chosen? | Yes | the sealed stage |
 | 4 | Which repositories supply the items, and which other repositories has agentfactory run on? | The shortlist of `integration.md` D6.10 | the item set |
 | 5 | Does the no-formula row run at the baseline's thinking level or at `xhigh`, is it asked to write tests, and is it part of the first experiment? | Baseline's level; not asked; from increment 2 | verdict 3 |
@@ -626,16 +727,17 @@ Each blocks only the part named. Until answered, the design takes the reading sh
 | 9 | Are the sealed set and the held-out set the same items? | Yes | increment 3 |
 | 10 | May the script wait out a session limit, and what are the invalidation thresholds and the re-run cap? | It stops; 10 minutes unreachable; 3 attempts | stop behaviour |
 | 11 | How do live-stage figures leave the production factory? | A later one-time export in native formats | the live stage |
-| 12 | Should the task travel as an issue on the trial repository or as inline text? | An issue | the task carrier |
-| 13 | May verbatim copies of the requirements be committed to this public repository, and do you accept listing a production-factory path as a marker? | No copies committed; path markers hashed | publishing `source.md`, `verification.md`, `audit.md`, `synthesis-checklist.md` |
+| 12 | Threat 12 says the throwaway remote "has to be a GitHub repository" and each item needs an issue there. May the design use a local bare remote, a `gh` stand-in and a plain-text task instead? Consequences: no GitHub egress from a trial, so the merged fix is unreachable and a write to a real repository is impossible; the run takes the formula's inline-text branch | Yes (departs from the wording) | the trial frame |
+| 13 | May verbatim copies of the requirements be committed to this public repository? | No copies committed | publishing `source.md`, `verification.md`, `audit.md`, `synthesis-checklist.md` |
+| 14 | Cross-model rows (Sonnet, and a planted regression on a smaller model) need items newer than every compared model's cutoff, and the only such public pool found has no Python, Go or TypeScript. Build a separate post-cutoff set, or keep those rows same-model? | The planted regression uses the baseline model at its lowest thinking level; no cross-model row runs until a post-cutoff set exists | increment 2's model rows |
 
 ## Risk Registry
 
 | Risk | Severity | Likelihood | Mitigation | Owner | Source | Phase |
 |---|---|---|---|---|---|---|
-| The trial credential can open an issue or pull request on a real public repository | Critical | Medium | A credential type confined to the sandbox organisation; three preflight probes with no override; the bundle scan flags any `gh` write naming a repository outside the sandbox; no cycle starts until spike S6 passes | `github`, `doctor` | security / elevation / gap 3 | 2 |
+| A trial reaches GitHub or the open web after all | High | Low | No GitHub credential and no real `gh` in the trial factory; egress limited to the model provider's hosts; launch assertion that a fetch from GitHub is refused; web tools denied by root-owned settings; any web-tool, `mcp__` or non-`pr create` `gh` call voids the attempt; the forbidden-reference scan as a second layer | `constructor`, `collect` | cross-review C-1, C-2 / gap 1, gap 3 | 2, 4 |
 | An imaged factory does not start cleanly, or the session is not unattended with only the token | High | Medium | Spikes S1 and S2 first; the fallback ladder A, B, C; rung recorded in `start_digest` | `constructor` | elevation | 2 |
-| A trial reads the merged fix over the network | High | Medium | Egress allow-list; forbidden-reference scan voids a hit; hits counted in every report; path-level filtering held ready | `collect`, egress proxy | security / gap 1 | 2, 4 |
+| The managed settings are not honoured, cannot be parsed, or removing `sudo` breaks the formula | High | Medium | A probe per key in the format canary; the image build parses the file; fallback to a host-side immutable file; no cycle if neither works | `constructor`, `doctor` | cross-review C-2 | 2, 4 |
 | Grading does not run on the operator's architecture (prebuilt images are x86_64; arm64 is experimental) | High | High on Apple Silicon | Spike S7; local image builds with `--task-repo`; else an x86_64 host for grading; host architecture and emulation are identity fields and comparisons never mix hosts | `graders` | integration / gap 11 | 5 |
 | A repository's test environment cannot be rebuilt in L2, or differs from the grader's | High | Medium | Admission cross-check in both environments; copy the grader's environment per repository where S8 shows it works; otherwise the repository is not admitted | `item_ops` | integration / gap 11 | 6 |
 | The repositories that supply the items are still open | High | High | The shortlist; operator question 4; spike S8 on one item per shortlisted repository | operator, `item_ops` | integration | 6 |
@@ -657,10 +759,17 @@ Each blocks only the part named. Until answered, the design takes the reading sh
 | The item's starting state has failing tests, sending the agent down its fix-and-push path | Medium | Medium | Admission requires a green suite three times in the trial image or a labelled known-failing list; default-branch head recorded before and after; the diff is taken from the starting commit | `item_ops`, `collect` | gap 10 | 6 |
 | The reading that a container runtime is an allowed prerequisite is refused | High | Low | No design meets "agents run in a container" without one; operator question 1 before phase 1 | operator | api | 1 |
 | The watchdog cannot run without `af up` | Medium | Medium | Posture falls back to the agent session only, recorded in `posture_digest`; a stall is then an invalid attempt | `constructor` | integration | 4 |
-| Private source reaches GitHub through a private item's trial repository | High | Low | `admit` refuses private items until the operator decides; private repositories are verified private before any push; opaque public ids | `configs`, `github` | security / gap 30 | 6 |
+| A private item's source or identifiers leave the machine | High | Low | The trial remote is local, so private source is never pushed anywhere; images of private items are never pushed; opaque public ids; bundles of private items go under `$EVALS_PRO_DATA/raw/` | `constructor`, `items` | security / gap 30 / cross-review C-1 | 6 |
 | The live stage cannot be executed by this project | Medium | Certain | The project delivers the stored prediction, the allocation rule and an analysis of a later export; who switches the production profile and makes the export is the operator's; results are labelled as resting on a model reviewer | `rules` | gap 26 | 7 |
 | An "unproven" item set is read as proven | Medium | Medium | The banner is on every page and report until an agreement record exists that could have failed | `report` | ux / gap 25 | 8 |
 | Result records are never pushed and are lost with the machine | Medium | Medium | The closing line of every run counts unpushed record files | `cycle` | ux | 7 |
+| A session limit is waited out and the attempt is scored | High | Medium | Auto-continue off in managed settings; the monitor tears down on the limit record before the watchdog's nudge; the gap check in `finished` | `runners`, `rules` | cross-review H-1 | 4, 7 |
+| The screen is sized from an infeasible formula and the report overstates what it can see | High | High | Exact McNemar and t sizing; `screen-v1` simulated before the first trial; the claim limit computed from the actual item count | `rules`, `report` | cross-review H-2 | 3, 7 |
+| The agent's tests collide with the held-back test patch and the grade is silently wrong | High | Low | The prediction omits every path in the test patch; a collision fixture; spike S7 | `graders` | cross-review H-3 | 5 |
+| A cap set per agent fails whole repositories with long suites | High | High | The cap is per (agent, item) and includes three suite runs; speed items need a short suite | `item_ops` | cross-review H-4 | 6 |
+| The privacy check does not run for agent pushes | High | Certain | CI on every push and pull request; a required ruleset on `main`, read back by `doctor`; keyed digests. A push to another branch is public before CI runs | `privacy`, `doctor` | cross-review H-5 | 1 |
+| The infrastructure classifier is written from belief | High | High | The fault-injection spike and per-version fixtures; an unknown shape is invalid, never finished | `doctor`, `rules` | cross-review H-6 | 4 |
+| A cross-model comparison runs on items a model may have seen | Medium | Medium | `configs.admit` refuses it unless every item's three dates are later than both cutoffs; operator question 14 | `configs` | cross-review H-7 | 6, 8 |
 
 ## Six-Sigma Caveats
 
@@ -709,10 +818,10 @@ The gap analysis found 36 gaps: 20 feasible, 15 partially feasible, 1 infeasible
 
 | Gap | Delivered by |
 |---|---|
-| 1 | Egress proxy allow-list (model provider and GitHub); dependencies in L2; `constructor` egress probe before every launch, stored on the trial record; `collect` forbidden-reference scan |
+| 1 | Egress proxy allow-list of the model provider's hosts only; dependencies in L2; `constructor` egress probe before every launch (GitHub, a package index and a search host must be refused), stored on the trial record; web tools denied by managed settings; `collect` forbidden-reference scan as a second layer |
 | 2 | `constructor`: image L3 and a new container per attempt, discarded after copy-out; L2 runs the suite once so caches are in the image; the empty-vault check is an assertion; no mount variable of agentfactory's bootstrap is ever set |
-| 3 | `github`: empty, private, non-fork repositories in the sandbox organisation; one starting commit; issue text rewritten so upstream references do not auto-link; a confined credential (S6); permission and visibility preflights that stop the cycle |
-| 4 | `cycle`: limit strings in transcript and pane; a canary request before each trial and after an attempt without `instance_end`; a two-attempt breaker; the limit kind recorded; the script stops on either limit |
+| 3 | Met more strongly than its ideal state after cross-review: a trial has a local bare remote, no GitHub credential and no route to GitHub, so no throwaway GitHub repository exists to touch a real one; `deliver` is the only GitHub writer and runs outside any trial factory |
+| 4 | The in-container monitor on the live transcript, with auto-continue off; `cycle`: a canary request before each trial and after an attempt without `instance_end`; a two-attempt breaker; the limit kind recorded; the script stops on either limit |
 | 5 | `rules` end-of-trial classifier with precedence; `store` keeps every invalid record; `report` shows invalid count, cause and elapsed time per configuration and flags unequal invalid rates; `max_attempts_per_slot` |
 | 6 | `identity`: model id of every request in main and sub-agent transcripts; effort per request record; counts of sessions, handoffs, respawns, compactions; a main-session model mismatch voids; `comparable` requires matching sub-agent distributions; a sub-agent-only profile sets the force variable; `--accept-window` never passed and a refusal recorded |
 | 7 | `identity`: speed allow-list over every response record of every session in the transcript tree, with a count check, reason `speed-unverified`; `constructor` asserts fast mode off and no API key from inside the launched session's environment; the format canary re-captures the vocabulary per pin |
@@ -736,20 +845,18 @@ The gap analysis found 36 gaps: 20 feasible, 15 partially feasible, 1 infeasible
 | 25 | `plan`: shipped baseline and current best, paired, on the full-size tasks; `agreement-v1`: disagreement is a sign reversal beyond the noise measured on those tasks; the label is lifted only when the two configurations differ on the small set beyond noise |
 | 26 | `rules.live-v1`: the timestamped prediction, the allocation rule, the analysis of a later native-format export; the report labels the result as resting on a model reviewer |
 | 27 | `rules`: sizing per item kind; `report`: each condition shown per kind and each claim naming its kind; `identity.busy_time` defined here with synthetic-fixture tests; the `seed`-tier comparison |
-| 28 | `privacy` and `doctor`: the hooks-path preflight; id markers as digests; the local `pro-data/` fingerprint; the check on commit messages and bodies; `schema` with no free-text field |
+| 28 | `privacy` and `doctor`: hooks as the first layer; id markers as keyed digests; the local `pro-data/` fingerprint; the check on commit messages and bodies; the same check in CI on every push and pull request; a required ruleset on `main`, read back before a cycle; `schema` with no free-text field |
 | 29 | `collect`: exact-value redaction and re-scan before compression; `constructor`: token by environment only; `graders` run from the control container; the canary request doubles as a token-validity preflight |
-| 30 | `items`: opaque public ids with the mapping under `$EVALS_PRO_DATA`; `report`: a fixed label for the private repository; `github`: private-visibility check; `doctor` reports the commits the history check needs as missing until the operator archives them; a history check that cannot run stops the instrument stage |
+| 30 | `items`: opaque public ids with the mapping under `$EVALS_PRO_DATA`; `report`: a fixed label for the private repository; private source never leaves the machine, since the trial remote is local; `doctor` reports the commits the history check needs as missing until the operator archives them; a history check that cannot run stops the instrument stage |
 | 31 | `view` and `improve`: an analysis container holding copies of tuning-set bundles, records and formula text only; the canary test; step records stored per trial |
 | 32 | `view`: the replay from stored bundles; selection of one configuration given as `--instances`; spike S9 in increment 1 with the producing containers removed; the "request payloads" item resolved as the request records inside 2.1.322 transcripts |
 | 33 | `rules.guard`: three layers, each with its stated limit; the candidate record names the layers passed; the pull request says a person must read the change |
 | 34 | `identity`: a trial is void unless the formula digest at `instance_start` and at `instance_end` both equal the candidate's; `privacy` checks the candidate diff and the pull-request body before delivery |
 | 35 | The `evals` shim; trial workspaces inside containers, never on a host mount; the `shim`, `unit`, `container` and `seed` tiers; host system on every run record |
-| 36 | The tripwire-`af` test; the isolation canaries; the format canary per pin, whose scrubbed key shapes generate the committed fixtures; the skipped-test count, required to be zero in the pre-push run where `pro-data/` exists; dashboard tests that compare embedded series with records |
+| 36 | The tripwire-`af` test; the isolation canaries, including a fetch of the upstream fix that must fail; the format canary per pin, with fault injection, whose scrubbed key shapes generate the committed fixtures; the skipped-test count, required to be zero in the pre-push run where `pro-data/` exists; dashboard tests that compare embedded series with records |
 
 | Gap | Clause declined | Reason |
 |---|---|---|
-| 1 | The preflight probe's fetch of the item's upstream fix URL must fail | GitHub must stay reachable for the agent's pull request, and the upstream repository is on the same host. The probe checks the hosts that can be closed; upstream reads are detected by the forbidden-reference scan and the attempt voided |
-| 1 | Path-level separation of trial and upstream repositories | Needs a TLS-intercepting proxy with a certificate in the trial factory, which changes the agent's environment and is unverified. Held ready, adopted only if the scan reports hits |
 | 6 | The session-scope effort level as the host reported it in the statusline payload | Replaced by a stronger observation: effort on every request record of the transcript |
 | 8 | An intent without a terminal record is destroyed and "never resumed" | A trial factory still running was not disturbed by the control container's death, so it is adopted and its run finishes; destroying it would waste the spend. One that exited is `interrupted` |
 | 11 | One image serves both roles, the factory layer added on top of the item's grading image | It means rebuilding agentfactory's base on another image by copying and editing its `Dockerfile`, which the no-copy rule forbids. Two builds of one specification with an admission cross-check instead |
@@ -759,15 +866,17 @@ The gap analysis found 36 gaps: 20 feasible, 15 partially feasible, 1 infeasible
 | 29 | A credential hit fails the store step and quarantines the bundle | Redaction keeps the trial and a usable bundle; the count is recorded; only a hit that survives redaction is a fault |
 | 34 | Candidates are commits on a fork branch, with lineage holding the fork commit id | A fork of a public repository is public, and the text was generated from tuning bundles. The text stays in the local raw store until promotion; lineage holds the digest |
 | 34 | A candidate is installed by building from that commit through the documented path | It follows from the row above. The candidate is written into the factory's formula store as the last L3 build step, and the digest is checked at both ends of every run |
-| 36 | A canary for "a fetch of the upstream fix" that a probe must not find | Same reason as the first row: that channel is detected, not prevented |
+| 3 | Throwaway repositories are created on GitHub (empty, private, never forks) with a confined credential and permission preflights | Superseded, not weakened: after cross-review no throwaway repository is created on GitHub at all |
 
 **Practical ceiling.** This is a measurement system built on three things it does not control:
 a hosted model whose behaviour and load change without notice, a client whose transcript format
 and limit messages are internal and undocumented, and graders taken from other projects' test
 suites. What the design delivers is that a wrong number is not recorded as a valid one: each
 closed gap turns a silent error into a void, invalid or labelled record. The residual risks
-accepted are these. With about 10 items and 2 to 3 repeats, a quality loss under roughly 35
-points is invisible and every promotion rule has double-digit error rates in one direction;
+accepted are these. With about 10 items and 2 to 3 repeats, only a large quality loss is
+visible (the report prints the computed figure; the analyst's estimate for 10 items is nearer
+58 points than the requirements' 35) and every decision rule has double-digit error rates in
+one direction;
 more items is the only remedy and the weekly limit prices it. No mechanical check proves a
 held-back test accepts every correct fix, or that an edited formula still performs every check;
 both end at a person reading a diff. A model changed behind an unchanged id is seen only
@@ -780,15 +889,14 @@ removed. Timing from an emulated or differently sized host does not transfer.
 
 Phases 1 to 7 are increment 1 (Measure). Phase 8 is increment 2, phase 9 increment 3, phase 10
 increment 4. Effort is relative: S about a day, M a few days, L a week or more of agent work.
-Before phase 1 the operator answers questions 1 to 4 and provides a container runtime, a
-subscription token file, the sandbox organisation with its confined credential, and the probe
-repository.
+Before phase 1 the operator answers questions 1 to 4 and 12 and provides a container runtime, a
+subscription token file, the privacy key, and a branch ruleset on `main`.
 
 ### Phase 1: Skeleton, test tiers and the privacy wall (Effort: M)
 **Deliverables:**
 1. The `evals` shim, the control image, `settings`, the `cli` skeleton, `evals.toml`, the `.gitignore` additions (`var/`, `evals.local.toml`).
 2. Test tiers `shim`, `unit`, `container`, `seed`, each reporting itself skipped with a count when its prerequisite is absent; continuous integration on Linux and macOS for `shim`, `unit` and `check-private`.
-3. `privacy`: the marker file of patterns and hashes, the local `pro-data/` fingerprint, `./evals check-private`, the pre-push and commit-message hooks, the hooks-path preflight.
+3. `privacy`: the marker file of patterns and keyed digests, the local `pro-data/` fingerprint, `./evals check-private`, the hooks, the same check in CI on every push and pull request, and the `doctor` read-back of the branch ruleset on `main`.
 4. `./evals doctor` static checks.
 
 **Source ACs satisfied**: AC-1.4, AC-1.5, AC-2.1 (single script), AC-2.5 (flag parsing)
@@ -799,14 +907,14 @@ repository.
 **Phase acceptance criteria:**
 - [ ] `./evals test --tier shim` and `--tier unit` pass on Linux and macOS in CI, and each skipped tier prints its count.
 - [ ] A commit with a planted marker, and one with a line copied from a `pro-data/` fixture stand-in, are both refused by the hooks.
-- [ ] `./evals run` refuses to start when `core.hooksPath` is not the tracked hook directory, with the rule and the fix printed.
+- [ ] `./evals run` refuses to start when the branch ruleset on `main` is missing, with the rule and the fix printed, and CI fails a pushed commit that holds a planted marker.
 - [ ] No other code is pushed before this phase's hooks are installed.
 
 ### Phase 2: Pin, images, construction and the first spikes (Effort: L)
 **Deliverables:**
 1. `agentfactory.pin`; `docker/factory.Dockerfile` stages L0 and L1 built from the pin's own files; the agent registry generated from the pin's shipped formulas.
-2. `runtime`, `github` (repository create, visibility check, single-commit seed, issue with rewritten references, remove; preflight probes), a minimal `constructor` with `StartSpec`, launch assertions and the egress probe; the egress proxy image. In this phase `constructor` takes its item and configuration inputs as plain arguments; it is wired to the `items`, `configs` and `store` modules in phase 4, after phase 3 has built them.
-3. Spikes S1 (imaged factory), S2 (unattended session with only the token), S5 (through the proxy), S6 (confined credential), each writing a result record per pin; the fallback ladder A, B, C.
+2. `runtime`, a minimal `constructor` with `StartSpec`, the local bare remote, the task-text scrubber, the `gh` stand-in, the root-owned managed settings, the agent user without `sudo`, launch assertions and the egress probe; the egress proxy image with a host list frozen from a recorded clean session. In this phase `constructor` takes its item and configuration inputs as plain arguments; it is wired to the `items`, `configs` and `store` modules in phase 4, after phase 3 has built them.
+3. Spikes S1 (imaged factory), S2 (unattended session with only the token), S5 (through the proxy), each writing a result record per pin; a probe for each managed-settings key; the fallback ladder A, B, C. Spike S6 (a confined GitHub credential) is no longer needed.
 
 **Source ACs satisfied**: AC-1.1, AC-1.2, AC-1.3, AC-10.1
 **Dependencies**: phase 1
@@ -815,9 +923,9 @@ repository.
 
 **Phase acceptance criteria:**
 - [ ] A container started from L3 (or the rung the spike selected) answers `af root`, reports telemetry recording on, and holds an empty vault, no step record, no manager or dispatcher session, and the improvement switch off.
-- [ ] The three preflight probes pass with the sandbox credential and fail, refusing to start, with a credential that can push to either real repository.
+- [ ] A session in a trial factory is denied `WebSearch`, `WebFetch` and an `mcp__` tool, `gh issue view` fails and is logged, `gh pr create` is recorded, and the agent user cannot run `sudo` or edit the managed settings file.
 - [ ] An `af sling`-launched session makes its first request with no prompt holding the pane, and the session's own environment shows fast mode forced off and no API key.
-- [ ] From inside a trial factory a fetch from a package index is refused, and the result is stored.
+- [ ] From inside a trial factory a fetch from GitHub, from a package index and from a search host is each refused, the result is stored, and `git rev-list --all` holds only ancestors of the starting commit.
 
 ### Phase 3: Records, journal, planner and the pure rules (Effort: M)
 **Deliverables:**
@@ -832,13 +940,13 @@ repository.
 
 **Phase acceptance criteria:**
 - [ ] Property tests: no slot precedes the last first-baseline slot of its stage; within a round no two consecutive items start with the same configuration.
-- [ ] `pairs_needed` reproduces the requirements' worked example, and a modified or deleted file under `results/` fails `check-private`.
+- [ ] The sizing function reproduces the requirements' worked example as a labelled regression test, refuses a drop larger than the disagreement rate, and prints the operating characteristics of `screen-v1`; a modified or deleted file under `results/` fails `check-private`.
 - [ ] On a simulated runner, a crash injected at each journal state resumes with no finished slot repeated.
 
 ### Phase 4: Runner, collection and identity (Effort: L)
 **Deliverables:**
 1. `runners.af_sling` with cap, hard ceiling and stall; `collect` with member streaming, redaction, the forbidden-reference scan and sealing; `constructor.destroy`.
-2. Spikes S3 (one small trial to `instance_end`; the format canary capturing key shapes, including a sub-agent transcript) and S4 (delivery on a private trial repository).
+2. Spikes S3 (one small trial to `instance_end`; the format canary capturing key shapes, including a sub-agent transcript), S4 (delivery through the `gh` stand-in on a local remote), and the fault-injection spike (a local proxy returning an overload error, a usage-limit error, an authentication error, a stalled first byte and a dropped stream), whose scrubbed transcripts become the fixtures for this Claude Code version; the root-owned monitor.
 3. `parsers` keyed by transcript version; `identity`, `comparable` with the tracked hold-constant list and its drift test, busy time, volume, host fields; the end-of-trial classifier and its subject-class table.
 4. The isolation canary test.
 
@@ -848,14 +956,14 @@ repository.
 **Six-Sigma gaps closed**: 5 (classifier), 6, 7, 9, 13, 29, 36
 
 **Phase acceptance criteria:**
-- [ ] One small trial ends with a sealed, complete bundle of the five required kinds, a trial record whose `observed` block is filled from the run, and its factory and repository gone.
+- [ ] One small trial ends with a sealed, complete bundle of the five required kinds, a trial record whose `observed` block is filled from the run, and its factory gone; an injected usage-limit error tears the trial down within one monitor interval and records the limit type.
 - [ ] A fixture with one response record whose speed is unknown or missing makes the attempt `invalid` with reason `speed-unverified`.
 - [ ] A planted secret in a synthetic transcript, in plain, base64 and URL-encoded form, is absent from the sealed bundle and counted on the record.
 - [ ] A canary planted in each isolation channel (later ref, earlier output, vault note, mail, telemetry record) is not found by a probe inside the next trial factory.
 
 ### Phase 5: Graders (Effort: L)
 **Deliverables:**
-1. `graders.implementing`: C1 through the pinned harness with the outcome mapping and unique run ids; `f2p_share`; grade records; per-item grading timeout.
+1. `graders.implementing`: C1 through the pinned harness with the outcome mapping and unique run ids; the prediction built without the test patch's paths; `f2p_share`; grade records; per-item grading timeout.
 2. C2 with preconditions, the four-way result and the per-test-runner failure table; C3.
 3. Spike S7 on the operator's host.
 
@@ -867,12 +975,12 @@ repository.
 **Phase acceptance criteria:**
 - [ ] A known public instance graded with its reference fix is recorded as a C1 pass on the operator's host, with the grader's architecture on the grade record.
 - [ ] On a synthetic change with one pinned hunk, one unpinned hunk and one hunk whose removal breaks the build, C2 records 1 pinned of 2 evaluable with 1 not evaluable.
-- [ ] A simulated grader timeout produces a grade error and a second grade of the stored diff, and no second trial.
+- [ ] A simulated grader timeout produces a grade error and a second grade of the stored diff, and no second trial; a fixture in which the agent's diff creates a file the test patch also adds is graded with the held-back tests applied.
 
 ### Phase 6: Items and admission (Effort: L)
 **Deliverables:**
 1. `item_ops validate` and `pilot`, the admission computation over item events, one environment recipe, images L2 and L3, spike S8.
-2. Admission rules: reference passes and start fails in both environments under the egress policy; suite green three times or a labelled known-failing list; failure-kind classification and the `interface-coupled` label; caps above the floor.
+2. Admission rules: reference passes and start fails in both environments under the egress policy; suite green three times or a labelled known-failing list, with its duration S recorded; the cap per (agent, item) from S; the three item dates and the cross-model date rule; failure-kind classification and the `interface-coupled` label. The cheapest profile, which the pilot and the planted-regression arm both need, is built here: the baseline model at its lowest thinking level.
 3. The first admitted `fable-implement` items, with the sealed set marked in the split manifest.
 
 **Source ACs satisfied**: AC-3.1, AC-3.3, AC-3.4, AC-3.5, AC-3.8, AC-3.9
@@ -900,12 +1008,12 @@ repository.
 **Phase acceptance criteria:**
 - [ ] On a fresh checkout, after the one-time setup, `./evals` runs one cycle with stdin closed and prints the plan line first and the totals and `STOP` line last.
 - [ ] A cycle killed mid-trial resumes on the next `./evals` with no finished slot repeated, and a trial factory left running is adopted.
-- [ ] A simulated limit message in either wording, and two consecutive output-less attempts, each stop the run with exit 0 and `reason=usage_limit`.
+- [ ] An attempt with an idle interval longer than the gap bound is not `finished`, and two consecutive output-less attempts stop the run with exit 0 and `reason=usage_limit`.
 - [ ] `/perfeval-agent` produces a Verdict from the stored bundles with every trial factory removed.
 
 ### Phase 8: Compare (Effort: M)
 **Deliverables:**
-1. `configs` with content-addressed records and `admit` (one factor by resolved map, context keys, cost tiers, prediction required); the weakest and sub-agent-only profiles.
+1. `configs` with content-addressed records and `admit` (one factor by resolved map, context keys, cost tiers, prediction required, the cross-model date rule); the sub-agent-only profile.
 2. The `no_formula` runner; repeats; `agreement-v1` inputs.
 3. The dashboard.
 
