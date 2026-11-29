@@ -1,0 +1,6 @@
+{
+  "type": "factory",
+  "version": 1,
+  "name": "agentfactory-evals",
+  "max_worktrees": 8
+}

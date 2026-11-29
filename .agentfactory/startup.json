@@ -1,0 +1,60 @@
+{
+  "agents": [
+    "manager"
+  ],
+  "fidelity": "on",
+  "improvement": "default",
+  "quality": "default",
+  "recovery": {
+    "enabled": true,
+    "context_threshold_pct": 85,
+    "context_advisory_pct": 70,
+    "confirm_ticks": 2,
+    "staleness_secs": 180,
+    "dark_grace_secs": 600,
+    "post_recovery_progress_secs": 900,
+    "progress_backstop_secs": 7200,
+    "no_step_escalation_secs": 3600,
+    "max_attempts": 3,
+    "attempt_window_secs": 1800,
+    "rate_cap_max": 6,
+    "rate_cap_window_secs": 86400,
+    "exclude": []
+  },
+  "start_dispatch": true,
+  "step_context": {
+    "bound_tokens": 262144,
+    "handoff_pct": 75
+  },
+  "telemetry": "default",
+  "tokenomics": {
+    "enabled": "default",
+    "budget": "default",
+    "thrift": "default",
+    "dispatch": "default",
+    "interview": "default",
+    "effort": "default",
+    "escalate": "default",
+    "efficiency": "default",
+    "efficiency_effort_level": "medium",
+    "efficiency_thinking_share_pct": 80,
+    "efficiency_repeat_read_floor": 1,
+    "efficiency_max_relaunches": 6,
+    "admission_margin_pct": 16,
+    "learned_min_runs": 2
+  },
+  "watchdog_agents": [
+    "mergepatrol",
+    "design-plan-impl",
+    "rootcause-all",
+    "gpt-rootcause-all",
+    "investigate",
+    "rapid-soldesign-plan",
+    "design-v7",
+    "fable-implement",
+    "fable-increment",
+    "fable-review",
+    "gpt-fable-review",
+    "ultra-review"
+  ]
+}
