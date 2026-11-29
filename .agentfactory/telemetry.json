@@ -1,0 +1,8 @@
+{
+  "endpoint": "http://127.0.0.1:5080/api/default",
+  "otlp_http_path_traces": "/v1/traces",
+  "headers": { "Authorization": "file:.agentfactory/secrets/telemetry.auth" },
+  "protocol": "http/json",
+  "export_timeout_ms": 500,
+  "resource_attributes_extra": {}
+}
