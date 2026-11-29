@@ -459,7 +459,7 @@ the IMPLREADME increment that first needs the file.
 | `images/trial/truncate-repo.sh` | The single truncation recipe (step 4). It fails the image build if any commit that is not an ancestor of the start commit, any tag, any other ref or any blob of the reference fix remains. | P; #9, #12, I1 |
 | `images/trial/managed-settings.json` | Managed-scope settings that the agent cannot edit (step 4): retention, no auto-continue at usage limits, deny rules for web tools, connectors and AskUserQuestion, the status-line tee, and environment switches for fast mode, auto-memory, web fetch, the auto-updater and the subprocess credential scrub. | P; #3, #7, #9, #17, I1 |
 | `images/trial/gh` | `gh` stand-in (step 4). `pr create` records its title, body and head and prints a URL-shaped line. Every other subcommand is logged and exits 1. | P; #8, #9, I1 |
-| `images/trial/statusline-tee` | The managed `statusLine` command (step 4). It appends the `rate_limits` block to `/var/lib/afe/ratelimits.jsonl`, then execs af's own statusline command with the same input. | P; #17, I1 |
+| `images/trial/statusline-tee` | The managed `statusLine` command (step 4). It appends the `rate_limits` block to `/var/lib/afe/agent/ratelimits.jsonl`, then execs af's own statusline command with the same input. | P; #17, I1 |
 | `images/egress/Dockerfile`, `images/egress/allowlist` | CONNECT proxy on a `docker network create --internal` network. Only the model-API and sign-in hosts are allowed; the step-3 instrument check freezes the exact list. Every request is logged for the hindsight scan. | P; #9, I1 |
 | `images/grader/Dockerfile` | `swebench==${SWEBENCH_VERSION}` at `SWEBENCH_COMMIT`, plus the Docker CLI. It is the only image run with `-v /var/run/docker.sock`. Images are built for amd64. | #2, #10, I1 |
 | `images/tools/Dockerfile` | Python 3.12 (standard library only) plus `afe/`. Run with `--network none --user $(id -u):$(id -g)`. | P, I1 |
@@ -562,10 +562,12 @@ do not re-use them.
   `/pro-data` has no trailing slash, so it also matches a symlink or a file of that name.
 - `privacy-markers.txt` holds digests only, never literals:
   `hmac-sha256:<hex>` lines, plus narrow class rules (`class:aws-account-id`, `class:prod-path-prefix`).
-  The HMAC key is read from `AFE_PRIVACY_KEY_FILE`, outside the repository.
+  The HMAC key is read from `AFE_PRIVACY_KEY_FILE` (a file outside the repository) or, in CI, from the
+  `AFE_PRIVACY_KEY` secret.
 - `afe/privacy.py scan --range <base>..<head>` checks three things: the tree at `<head>`; every commit
   message, author email and committer email in the range; and any text passed with `--body-file`. It slides
-  a window over normalised tokens and compares the HMAC of each candidate against the markers.
+  a window over normalised tokens and compares the HMAC of each candidate against the markers. An empty or
+  all-zero base, as on a new branch's first push, scans from the root commit.
 - Every `gh pr create` or `gh issue create` that the project's own tooling runs goes through
   `afe privacy scan --body-file` first.
 - `.github/workflows/ci.yml` runs the scan on every push and pull request. It also runs both test tiers with
@@ -578,8 +580,10 @@ do not re-use them.
       steps:
         - uses: actions/checkout@v4
           with: { fetch-depth: 0 }
-        - run: python3 -I -m afe.privacy scan --range "${{ github.event.before }}..${{ github.sha }}"
-          env: { AFE_PRIVACY_KEY: "${{ secrets.AFE_PRIVACY_KEY }}" }
+        - run: python3 -I -m afe.privacy scan --range "$BASE..$GITHUB_SHA"
+          env:
+            BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+            AFE_PRIVACY_KEY: ${{ secrets.AFE_PRIVACY_KEY }}
     selftest:
       strategy: { matrix: { os: [ubuntu-latest, macos-latest] } }
       runs-on: ${{ matrix.os }}
@@ -649,41 +653,55 @@ and new fixtures committed.
 FROM afe-af-layer AS af
 FROM ${BASE_IMAGE}
 COPY --from=af /opt/af /opt/af
-COPY --from=af /opt/py312 /opt/py312          # af's issue store only; agent PATH keeps the item toolchain
-RUN useradd -m -s /bin/bash agent && rm -f /usr/bin/sudo && ! command -v sudo
+# Python 3.12 for af's issue store only; the agent's PATH keeps the item's own toolchain
+COPY --from=af /opt/py312 /opt/py312
+RUN useradd -m -s /bin/bash agent && rm -f /usr/bin/sudo && if command -v sudo; then exit 1; fi
 COPY managed-settings.json /etc/claude-code/managed-settings.json
 COPY gh /usr/local/afe-bin/gh
 COPY --chown=root:root afe/ /opt/afe/
 COPY truncate-repo.sh /opt/afe/bin/
 RUN chmod 0644 /etc/claude-code/managed-settings.json && chmod -R a-w /opt/afe \
- && python3 -c 'import json;json.load(open("/etc/claude-code/managed-settings.json"))'
+ && /opt/py312/bin/python3 -c 'import json;json.load(open("/etc/claude-code/managed-settings.json"))' \
+ && mkdir -p /var/lib/afe/agent && echo RUNNING > /var/lib/afe/status && chown agent /var/lib/afe/agent
 ARG START_COMMIT
 ARG DEFAULT_BRANCH
-ARG AFE_FIX_BLOBS                               # build-time only; never set as ENV
-RUN /opt/afe/bin/truncate-repo.sh /testbed "$START_COMMIT" "$DEFAULT_BRANCH" && chown -R agent:agent /testbed
+ARG ENV_PREFIX
+# Build-time only; never set as ENV
+ARG AFE_FIX_BLOBS
+RUN /opt/afe/bin/truncate-repo.sh /testbed "$START_COMMIT" "$DEFAULT_BRANCH" \
+ && chown -R agent:agent /testbed "$ENV_PREFIX"
 ENV PATH=/usr/local/afe-bin:/opt/af/bin:$PATH
 ```
 
-(The JSON check matters because Claude Code refuses to start on a managed file it cannot parse.)
+Dockerfile comments must sit on their own lines. The JSON check matters because Claude Code refuses to
+start on a managed file it cannot parse. `ENV_PREFIX` is the item's environment (for SWE-bench images, the
+conda `testbed` environment), so the unprivileged agent can install into it as the formula expects.
 
-`images/trial/truncate-repo.sh` is the single recipe. It builds a new repository from the start commit and
-asserts that nothing else survives:
+`images/trial/truncate-repo.sh` is the single recipe. It replaces the repository's `.git` with a
+single-branch copy of the start commit, keeps the working tree (and any build outputs the item image made
+at that commit, which editable installs depend on), and asserts that nothing else survives:
 
 ```sh
 #!/bin/sh
 set -eu
-repo=$1 start=$2 branch=$3 tmp=$repo.trunc
+repo=$1 start=$2 branch=$3 tmp=$1.git.trunc
 git -C "$repo" branch -f afe-start "$start"
-git clone --no-local --single-branch --no-tags --branch afe-start "file://$repo" "$tmp"
+git clone --bare --no-local --single-branch --no-tags --branch afe-start "file://$repo" "$tmp"
 git -C "$tmp" branch -m afe-start "$branch"
-git -C "$tmp" remote remove origin
+git -C "$tmp" remote remove origin 2>/dev/null || true
+git -C "$tmp" config core.bare false
 git -C "$tmp" reflog expire --expire=now --all && git -C "$tmp" gc --prune=now --aggressive
-rm -rf "$repo" && mv "$tmp" "$repo"
+rm -rf "$repo/.git" && mv "$tmp" "$repo/.git"
+git -C "$repo" symbolic-ref HEAD "refs/heads/$branch"
+git -C "$repo" reset -q --mixed "$start"
+test -z "$(git -C "$repo" status --porcelain --untracked-files=no)"    # tracked files equal the start commit
 # Assertions: only ancestors of start; no tags; no other refs; no reference-fix blobs
 test -z "$(git -C "$repo" rev-list --all --not "$start")"
 test -z "$(git -C "$repo" tag)"
 test "$(git -C "$repo" for-each-ref --format='%(refname)' | wc -l)" -eq 1
-for b in ${AFE_FIX_BLOBS:-}; do ! git -C "$repo" cat-file -e "$b" 2>/dev/null; done
+for b in ${AFE_FIX_BLOBS:-}; do
+  if git -C "$repo" cat-file -e "$b" 2>/dev/null; then echo "truncate: fix blob $b survived" >&2; exit 1; fi
+done
 ```
 
 `images/trial/managed-settings.json` (the step-3 probes confirm each key):
@@ -705,17 +723,17 @@ for b in ${AFE_FIX_BLOBS:-}; do ! git -C "$repo" cat-file -e "$b" 2>/dev/null; d
 }
 ```
 
-`statusline-tee` appends the `rate_limits` block of its input to `/var/lib/afe/ratelimits.jsonl`, then
+`statusline-tee` appends the `rate_limits` block of its input to `/var/lib/afe/agent/ratelimits.jsonl`, then
 execs af's own statusline command with the same input, so af's occupancy tracking still works.
 
 `images/trial/gh` replaces the real `gh`:
 
 ```sh
 #!/bin/sh
-log=/var/lib/afe/gh.log
+log=/var/lib/afe/agent/gh.log
 printf '%s\t%s\n' "$(date -u +%FT%TZ)" "$*" >> "$log"
 if [ "$1 $2" = "pr create" ]; then
-  shift 2; printf '%s\n' "$*" > /var/lib/afe/pr-create.args
+  shift 2; printf '%s\n' "$*" > /var/lib/afe/agent/pr-create.args
   echo "https://afe.invalid/pr/1"; exit 0
 fi
 echo "gh: disabled in evaluation trials" >&2; exit 1
@@ -737,7 +755,8 @@ def build_world(item: Item, profile: str, attempt_id: str) -> World:
     home = fresh_dir("/home/agent")                      # new HOME and CLAUDE_CONFIG_DIR every trial
     env = {"HOME": home, "CLAUDE_CONFIG_DIR": f"{home}/.claude"}
     for key in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "GH_TOKEN", "GITHUB_TOKEN", "GH_REPO"):
-        assert key not in os.environ, f"{key} must not reach a trial"
+        if key in os.environ:
+            raise SystemExit(f"afe: {key} must not reach a trial")   # not assert: -O strips asserts
     bare = git_init_bare("/srv/remote.git")
     git_push(item.repo, bare, f"{item.start_commit}:refs/heads/{item.default_branch}")
     git("-C", item.repo, "remote", "add", "origin", bare)   # the only remote
@@ -794,7 +813,10 @@ writes.
 
 `afe/monitor.py` runs as root in the trial container. It tails every `*.jsonl` under the trial's
 `projects/` directory, the af steps log and `ratelimits.jsonl`. It writes one status to the root-owned
-`/var/lib/afe/status`, and the first terminal status wins:
+`/var/lib/afe/status`, and the first terminal status wins. Only `/var/lib/afe/agent/` is writable by the
+agent. Everything the monitor reads it also appends to a root-owned mirror, so copy-out can compare the
+final files with the mirror and mark any difference `INVALID-TAMPER`. The egress log lives in the egress
+container, out of the agent's reach.
 
 ```python
 TERMINAL = ("DONE", "USAGE_LIMIT", "AUTH", "API_ERROR", "STALL", "CAP", "KILL")
@@ -827,19 +849,25 @@ afe_teardown                                                   # leftovers from 
 while next=$(afe_tools ledger next "$cycle"); [ -n "$next" ]; do
   cid=$(docker run -d --label afe.trial --network afe-net --env-file "$AFE_TOKEN_FILE" \
         "afe-trial-$(afe_tools items env "$next")" /opt/afe/bin/run-trial "$next")
-  until s=$(docker exec "$cid" cat /var/lib/afe/status); afe_terminal "$s"; do sleep 30; done
+  until s=$(docker exec "$cid" cat /var/lib/afe/status 2>/dev/null || echo KILL); afe_terminal "$s"; do sleep 30; done
   docker cp "$cid:/var/lib/afe/out" "$AFE_RAW/$next.d"         # allow-listed outputs only
   docker rm -f "$cid" >/dev/null
   afe_tools ledger close "$next" "$s"
-  case $s in USAGE_LIMIT:seven_day*|AUTH) afe_tools budget report; exit 0 ;; esac
+  case $s in
+    USAGE_LIMIT:five_hour*) afe_tools budget wait-reset ;;              # sleeps until resets_at
+    USAGE_LIMIT:*|AUTH)     afe_tools budget report; exit 0 ;;          # weekly, model-specific, sign-in
+  esac
 done
 ```
 
-The Tier 1 host tests run the script under `dash` and under the macOS system `sh`, so a GNU-only or
-bash-only construct fails CI. `/var/lib/afe/out` holds
-only the allow-list: transcripts in their native layout (compressed), the steps log, `af telemetry report
---json` output, the recovery log lines for the trial, `.runtime/last_error`, `gh.log`, the egress log, the
-diff and the formula text. It never holds `.credentials.json`, `secrets/` or `~/.claude` as a whole.
+The image ships `/var/lib/afe/status` containing `RUNNING`, so a failed `docker exec` can only mean the
+container has stopped. The Tier 1 host tests run the script under `dash` and under the macOS system `sh`,
+so a GNU-only or bash-only construct fails CI.
+
+`/var/lib/afe/out` holds only the allow-list: transcripts in their native layout (compressed), the
+monitor's mirror, the steps log, `af telemetry report --json` output, the recovery log lines for the
+trial, `.runtime/last_error`, `gh.log`, the diff and the formula text. The host also copies the trial's
+lines of the egress log out of `afe-egress`. It never holds `.credentials.json`, `secrets/` or `~/.claude` as a whole.
 Copied transcripts are never restored under a live `projects/` tree. Readers unpack them into scratch
 directories.
 
@@ -855,8 +883,13 @@ STATES = {"planned", "started", "interrupted", "void", "graded-invalid", "finish
 
 def next_trial(cycle) -> str | None:
     for t in cycle.schedule():                 # deterministic order from the frozen plan (step 12)
-        if not any(a.state == "finished" for a in attempts(t)):
-            return t.id if t.state_allows_new_attempt() else None
+        tried = attempts(t)
+        if any(a.state == "finished" for a in tried):
+            continue                           # never run a finished trial again (2.3)
+        if len(tried) >= cycle.plan.max_attempts:
+            mark_unresolved(t)                 # reported per row; counts toward the void share
+            continue
+        return t.id
     return None
 ```
 
@@ -885,10 +918,13 @@ CHECKS = [
                                     or t.gh_log_non_pr or t.egress_non_allowlisted),
     ("INVALID-CREDENTIAL",lambda t: credential_patterns_in(t.outputs)),
     ("VOID-RETRY-TIME",   lambda t: t.busy > t.cap and t.busy - t.retry_time <= t.cap),
+    ("INVALID-TAMPER",    lambda t: t.mirror_mismatch),
 ]
 ```
 
-An infrastructure verdict never becomes a failure or a slow result. `STOP-CYCLE` keeps the attempt as
+A trial that reaches none of these checks is graded. A `CAP` status with no retry explanation is graded
+as a failure (3.1), with its time over cap recorded. An infrastructure verdict never becomes a failure or
+a slow result. `STOP-CYCLE` keeps the attempt as
 `interrupted:<type>`. A seven-day limit or an auth error stops the cycle. A five-hour limit pauses until
 `resets_at`. The share of voided trials per row is reported. If it exceeds the plan's pre-registered
 threshold, the row is not judged.
@@ -901,6 +937,8 @@ Main-session busy time and agent-minutes are reported beside it:
 
 ```python
 def busy_time(requests) -> float:
+    if not requests:
+        return 0.0
     spans = sorted((r.started_at, r.ended_at) for r in requests)
     total, cur_s, cur_e = 0.0, *spans[0]
     for s, e in spans[1:]:
@@ -963,6 +1001,7 @@ instance_id = "<id>"            # never shown to the agent
 env_image = "<repo>@sha256:<digest>"
 start_commit = "<sha>"
 default_branch = "main"
+env_prefix = "<path of the item's environment>"
 test_cmd = "<pinned command>"
 pre_existing_failures = []
 suite_seconds = 0               # S, measured at admission
@@ -1109,8 +1148,8 @@ text. Three residues stay at Instruction level. For each, this is what code-leve
    `AFE_PRO_DATA_DIR` unset.
 2. `sh bin/afe test`. Expected: Tier 2 unit tests pass in `afe-tools`, including the parser fixtures, the
    validator order, `busy_time`, the ledger state machine and the C2 classifier fixtures.
-3. `AF_COMMIT=0000000000000000000000000000000000000000 sh bin/afe build`. Expected: the build fails at the
-   pin assertion. Then `sh bin/afe build` with the real pins succeeds, and `af --version` in the image
+3. Copy `pins.env` to a scratch file, set `AF_COMMIT` to forty zeros in the copy, and run
+   `AFE_PINS=<copy> sh bin/afe build`. Expected: the build fails at the pin assertion. Then `sh bin/afe build` with the real pins succeeds, and `af --version` in the image
    prints `af version v0.5.0`.
 4. `sh bin/afe instrument`. Expected, each as a separate pass line:
    - gold resolves and the empty patch fails;
