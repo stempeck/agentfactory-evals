@@ -303,10 +303,14 @@ table is regenerated.
 **Usage-limit stop.** Three detectors, any of which stops the run normally: limit strings in the
 attempt's transcript and pane capture, matching both wordings in use ("hit your … limit" in the
 documentation, "reached your … limit" in a shipped formula); a one-request canary on the same
-credential before each trial and after any attempt that ends without `instance_end`; a breaker
+credential before each trial and after any attempt that ends without `instance_end`, run as a
+headless call in a short-lived container from L1 (never in the control container, which runs no
+model session); a breaker
 on two consecutive attempts with no model output in their final minutes. The detector records
-whether the session or the weekly limit was named. When none recognises the limit, correctness
-still holds: the cut-off attempt never reaches `instance_end`, so it is never scored; the cost
+whether the session or the weekly limit was named. A canary that fails for a reason other than a
+limit (network, authentication) is an infrastructure block: it is retried for up to
+`infra_block_minutes`, and then the run stops with exit 3 and nothing further is spent. When none
+of the three recognises the limit, correctness still holds: the cut-off attempt never reaches `instance_end`, so it is never scored; the cost
 is at most two attempts before the breaker trips.
 
 **Grading (`fable-implement`).**
