@@ -74,8 +74,12 @@ something the requirements state from memory. The section holding the evidence i
     names:** `af sling --input-digest`, and `compare --verify-input-digest`, `--before`, `--after`,
     `--surface`. `compare` needs five runs per arm. [4]
 14. **`af sling` launches the agent in a tmux session**, and a formula instance ends with an
-    `instance_end` record written by `af done`. No `instance_end` record exists in this factory yet,
-    so its fields were not observed. [4, 6a, 6h]
+    `instance_end` record written by `af done`. ⚡ At snapshot time no `instance_end` record existed
+    in this factory; one was written later the same day (`steps/rootcause-all.jsonl`), with keys
+    that include `formula_digest` and `base_commit` and exclude `af_version`, `af_commit`,
+    `checkout_commit` and `tokenomics_state`, which are on `instance_start` only. The input digest
+    is recorded under the key `sling_digest`. (Updated 2026-11-29 from Fidelity Verifier B, rows
+    19, 33 and 34.) [4, 6a, 6h; `verification-dimensions.md`]
 15. **Fast mode on a subscription is paid from usage credits, not the subscription limit**, and can
     be forced off per session with `CLAUDE_CODE_DISABLE_FAST_MODE=1`. Request speed is visible in
     three places with two vocabularies: the OpenTelemetry `speed` attribute (`fast` or `normal`,
