@@ -4281,3 +4281,543 @@ for k in reviewing root_cause design_plan; do ./evals item list --kind "$k" --js
 
 ---
 
+---
+
+# Architecture Elevation Assessment
+
+**Date**: 2026-11-29
+**Target**: .designs/2/implementation-plan/implementation_plan_outline.md (L1-4283 as assembled; this section is appended after L4283)
+**Mode**: gate
+**Verdict**: Frame artificial. This verdict covers only the pilot's separate trial driver (Phase 5 File 2 `item_ops.pilot`, scope move M13). Every other boundary and abstraction the outline carries is Frame correct (Phase 0 rows 2-9).
+
+**The frame interrogated.** The target is an implementation plan outline. Its frame is its decomposition: 9 phases, the direct edges at L56-63 and the hard boundaries at L88-95. The frame also includes every abstraction the outline adds beyond the design. The design's own elevation pass was read as input: `.designs/2/elevation_assessment.md` gave the verdict "Frame-lift required", and design-doc L158-207 records it. This assessment asks two questions of the outline:
+1. Does it carry the design's frame faithfully?
+2. Does it add an abstraction whose removal deletes a concern?
+
+**1. Carriage of the design's frame: faithful.**
+- **Design Candidate 0 (construct, never clean).** L868 states it as the Phase 2 invariant: "No code path reuses, resets or scrubs a factory between trials". `assert_before_launch` reads state and never repairs anything (L843). Phase 3's six `test_isolation_canaries_*` methods enforce it (L1563; AC 10, L1640-1642). There are two exceptions, and both come from the design itself:
+  - rung C (design-doc L189-197, L917; outline L871), recorded as `conditions.construction`, which is a hold-constant field (L1355);
+  - the chained design-kind trial (design-doc L1049; outline L4272), scoped and checked by a canary in Phase 9 AC 9 (L4240-4242).
+- **Design Candidate 2 (identity read from the run, one comparator).** `identity.comparable` is driven by one data file (L1266, L1297, L1347-1356).
+- **Design Candidate 3 (task as text).** The task text is scrubbed of GitHub references, and `test_start_spec_has_no_github_token_or_url` checks it (L1014).
+- **The outline's own subtraction.** It merges design phases 2 and 3 (L85-86), which removes the AC-10.1 coupling.
+
+**2. One abstraction the outline adds does not pass.** M13 (L2284, marked "proposed reading for human outline review") makes the pilot a trial driver of its own, separate from `cycle`. The design says the pilot runs in a side cycle:
+- design-doc L108 (AC-3.4 row): "`item_ops pilot` in a side cycle";
+- data.md L189-191: "in a side cycle of its own";
+- scale.md L213: "validates and pilots them in the same run".
+
+The investigation found that this wording cannot be built in design phase 6, because the cycle only arrives in the next phase (`.jidoka-scratch/investigation/phase-6.md` G12). It named two options: a separate driver, or moving the pilot to the cycle phase. M13 took the first. That choice creates the concern at L2485 and four rows that exist only to work around it.
+
+**Evidence rule.**
+- A bare `L<n>` is a line of this outline.
+- Design files are cited as `design-doc`, `data.md` or `scale.md` `L<n>`, all under `.designs/2/`.
+- A worktree-containment constraint applied to this assessment, so no `$A`, `$S` or `$CC` file was read. Claims about those files repeat the outline's own citations or `.jidoka-scratch/investigation/*.md`, are not re-verified here, and are marked "(outline's citation)".
+
+## Phase 0 — Concerning Abstractions
+
+| Abstraction | file:line | Would removal eliminate the concern? | Simpler system lacking this pattern |
+|---|---|---|---|
+| 1. **`item_ops.pilot` as a second trial driver.** It has its own journal `var/journal/pilot-<id>.jsonl` and its own restart rule (an attempt is "recorded `interrupted` and never adopted"). Its own stop rule covers only the monitor's `usage_limit`/`auth` status and `max_trials`. It has its own last line `PILOT reason=…`, and the spec names no `store.run_lock`. | L2284-2292 (M13); CLI L2374; tests L2400; gotcha L2485 | **YES.** The concern "The pilot cannot use Phase 6's spend protection" (L2485) and its knock-ons exist only because the pilot is not a cycle. The knock-ons are: reconcile's foreign-journal row (L2651); the `admit` predictions bypass (L2292, rewritten by Phase 7 at L3110 and L3124); and refresh pilots that run inside `cycle.run` but outside its journal, drain file, caps, canary and breaker (L4090 and L4166, against L2658-2668). As a `cycle_kind: "pilot"` cycle, the pilot would get the cycle's run lock (L2607), reconcile (L2642-2650), drain (L2659), caps (L2660), canary (L2661, L2667) and breaker (L2668). | The outline's own `[cycles.smoke]` side cycle (L2817-2822) has the pilot's exact row set: baseline plus Phase 5's cheapest, `repeats = 1`, `lanes = 1`. It runs through `cycle.run` with the journal `var/journal/smoke.jsonl` (L2639). `CycleManifest.cycle_kind` already has the value `pilot` (L910, L953). `plan.next_slots` already returns baseline slots first (L957), which is the order the pilot writes out by hand (L2287). The design names this shape (design-doc L108; data.md L189-191). |
+| 2. The construction ladder built ahead of the spike result: `RUNGS`, `select_rung`, the rung B and C paths, rung C's snapshot restore, the `construction` field, and `rung` on every spike record | L869-873, L879, L1355, L1545 (`test_comparable_voids_across_construction_rungs`) | NO. The ladder is a design deliverable ("the fallback ladder A, B, C", design-doc L917; "tried in this order by `doctor --deep`", scale.md L82). The concern it serves is a construction that is not yet proven. That comes from the host (no container runtime, B1 at L103-106), not from an abstraction the outline adds. S1 has to try B and then C when it fails (L879). Removing the ladder turns an S1 failure into "no cycle runs" (L872) and removes no comparability concern. | Rung A alone is the SWE-bench "fresh container" pattern (codebase-snapshot §8a, through elevation_assessment.md Phase 0 row 1). The plan runs rung A whenever S1 and S2 pass. |
+| 3. The PR-emulator profile of the `gh` stand-in, the per-kind `gh` call rule and the one-URL scrubber exemption | Phase 9 File 9 L4140, File 5 L4093-4096, File 8 L4126; gotcha L4258 | NO. It follows from a correct design lift: a trial factory holds no GitHub credential (design-doc L278-286, cross-review finding C-1). Both reviewing formulas accept only a PR reference (L4258, outline's citation of `$S`). Removing the emulator drops the reviewing kinds of AC-INC-4(i) (design-doc L156). That is the F16 alternative recorded at L4258: a scope cut that does not dissolve the concern. | None in this plan. The only alternative is a scope cut. |
+| 4. The chained design-then-implement trial. It is an upstream exception to the design-doc L168 invariant: `StartSpec` gets extra refs, slots are chained, and `Grader.grade` is no longer pure. | L4272, L4269; AC 9 L4240-4242; cycle wiring L4169 | NO. The design prescribes it ("with the chained trial for design", design-doc L1049). Without it, the design-kind AC measures are "nearly self-fulfilling" (L4270), and AC-3.6(iv) loses the signal that tells trials apart. The exception is limited to declared, scanned output files, and a canary proves it. | None |
+| 5. The vendored hold-constant list, plus a container-tier drift test against af's check names | L1347-1356, L1568-1569, L1685 | NO. The design prescribes it (design phase 4 "hold-constant drift test", through L1171). af's comparator cannot own the list, because it voids any comparison with a model difference (elevation_assessment.md Candidate 5). The unit lanes have no af source (L1685). The result is one data owner with one convergence check against an external project. | af's own `compareChecks` cannot serve, for the reason in the design assessment's Candidate 5. |
+| 6. The B5 read credential and `doctor`'s read-back of the branch ruleset | L118-121; Phase 1 AC 9 L581-585 | NO. C-SEED-5 is a source constraint: "a cycle refuses to start unless the ruleset is in place" (design-doc L56). The credential exists because reading `bypass_actors` needs write or admin access (L118-121, phase-1 D19, outline's citation). | None that meets C-SEED-5 |
+| 7. The `l3-nf` image target for `no_formula` | L3231-3236; test L3327 | NO. The design prescribes the `no_formula` row (design-doc L694, L835). The outline already gives the posture of both image targets a single owner ("one shared script that both targets run, so the two cannot drift", L3236). | n/a |
+| 8. The merge gates 2\|3, 3\|4, 4\|5 and 5\|6 on spike records, and the strictly linear chain | L89-94, L56-63 | NO. Each gate rests on a record a spike produces on the runtime host (S1/S2/S5, S3, S7, S8). Removing a gate only reorders work and deletes no artifact. | n/a |
+| 9. The three-layer privacy wall: hooks, CI, and the ruleset with its read-back | Phase 1 File 6 L307; design-doc L428-441 | NO. One command owns the policy: `./evals check-private`, with one marker file. The design requires it to be called at three places (C-SEED-5, design-doc L56). Several call sites of one check are not duplicated policy. | n/a |
+
+Row 1 seeds Candidate 0.
+
+## Ownership Map
+
+**Policy carried.** A token-spending trial runs under one run lock and one write-ahead journal that a restart replays. It stops when any usage-limit detector fires, and it respects the operator's caps and drain file. It reports through one console contract (AC-2.3, AC-2.5, AC-10.2, AC-10.3; design-doc L340-353 and L998).
+
+| Layer | Location | Enforcement | Policy carried |
+|---|---|---|---|
+| Shared producer | Phase 3 `runners.run_trial` plus the root-owned monitor (cap, ceiling and stall teardown; status `usage_limit`/`auth`), L1416, L2288 | runtime | Per-trial cap and teardown; the usage-limit signal |
+| Shared producer | Phase 3 `rules.classify_end` gap check, L1307, L1318, L1328 | runtime | A waited-out limit is never `finished` |
+| Shared store | Phase 2 `store.Journal` and `store.run_lock`, L937 | runtime, only where called | Journal replay; one run at a time |
+| Driver 1 (`cycle`) | Step 2 of `run` takes the run lock, L2607 | runtime | One run at a time |
+| Driver 1 | `reconcile`, L2642-2650 | runtime | Adopt running trials, collect finished ones, grade sealed ones, keep faulted ones |
+| Driver 1 | The trial loop (L2658-2668): drain L2659, `--max-spend`/`--max-wall` L2660, canary L2661 and L2667, breaker L2668; `DETECTORS` L2596 | runtime | Spend protection |
+| Driver 1 | The `plan` line comes first (L2620) and the `STOP` line last (L2630, L2692) | console contract | AC-10.2, AC-10.3 |
+| Driver 2 (`item_ops.pilot`) | Its own journal; the restart rule "recorded `interrupted` and never adopted"; "Reconcile and drain are Phase 6", L2288-2289 | runtime | Its own resume rule: a pilot trial that finished while unattended is discarded and paid for again |
+| Driver 2 | Stops only on the monitor's `usage_limit`/`auth` status or on `max_trials`, L2289, L2374 | runtime | Its own spend protection, with no canary, breaker, drain file, or spend or wall cap |
+| Driver 2 | `PILOT reason=… done=`, L2291 | console contract | Its own contract |
+| Driver 2 | No `run_lock` is named anywhere in L2284-2292 | none | One run at a time is not enforced. A pilot running beside a cycle changes the real concurrency, while the cycle's trials still record `conditions.lanes` (a hold-constant field, L1355). The design keeps lanes constant "because concurrency changes timing" (design-doc L610). |
+| Bridge | Reconcile row "not in this cycle's journal, left in place", L2651; note L2942 | runtime | The cycle never adopts or removes a pilot container |
+| Bridge | `admit(…, predictions_path=None)`, L2292, which Phase 7 rewrites as `cycle=None` (L3110, L3124) | runtime branch | An exemption only the pilot uses |
+| Bridge | Phase 9: `cycle.run` calls `item_ops.refresh`, which pilots through "Phase 5's `item pilot` path" at run start, before the plan line (L4090, L4166) | runtime | Refresh pilots (160-550 trials, L4277) hold the cycle's lock but run outside its journal and outside its drain, caps, canary and breaker. L2658-2668 guard only the slots that `plan.next_slots` returns. |
+
+No later phase extends the pilot. Its only mentions after Phase 5 are L2651, L2662, L2781, L2942, L3110 and L3124, plus Phase 9's L4090. The split therefore lasts to the end of the plan.
+
+**Duplication count**: 2 drivers (`cycle.run` and `item_ops.pilot`) each carry 5 policies: resume, usage-limit stop, operator caps and drain, one run at a time, and the console contract. **Flagged.**
+
+## Elimination Candidates
+
+| # | Altitude | Target boundary | Invariant | Deletion ledger | Addition ledger | Category elimination | Subtraction gate |
+|---|---|---|---|---|---|---|---|
+| 0 | abstraction removal | `cycle.run` runs a manifest with `CycleManifest.cycle_kind = "pilot"`. That enum value already exists (L910, L953). It is configured as `[cycles.pilot]` next to `[cycles.smoke]` (L2817). `item_ops` keeps only `pilot_manifest(ids)` (the scope and sealed-item refusal of L2285), and `items` keeps `pilot_outcome` (L2242). | Every token-spending trial is a slot in exactly one cycle journal, under the one run lock and the one set of detectors | (a) the pilot's journal instance and restart rule, L2288-2289; (b) the pilot's stop rule and `test_pilot_stops_on_usage_limit`, L2289, L2400; (c) the `PILOT` line, L2291; (d) reconcile's foreign-journal row and its note, L2651, L2942; (e) the `predictions_path=None` sentinel and Phase 7's rewrite of that call site, L2292, L3110, L3124; (f) the baseline-first order written out by hand, L2287, which L957 already gives; (g) Phase 9's nested pilot path outside the trial-loop guards, L4090, L4166; (h) the concern itself, gotcha L2485 | (1) a `[cycles.pilot]` table that selects validated, unsealed, not-yet-piloted items, with rows baseline plus cheapest and `repeats = 1` (side cycles today take "the first N admitted items", L2776); (2) a required `max_trials` cap in step 2 of the trial loop, next to `cap_spend` and `cap_wall` (L2660), so `item pilot --max-trials N` still exits 64 without it (L2374); (3) branches on `cycle_kind == "pilot"`: `open_cycle` skips the prediction clause, `plan` runs pass 1 only with no adjacency slot, and pilot events are written instead of stage decisions (L2612); (4) AC-3.4 and Phase 5 ACs 9 and 11 move to Phase 6. Phase 5 keeps validation, S8 and the sealed set admitted unpiloted (L2487). | **YES.** It removes the second control plane for running trials. Reconcile no longer has to decide which driver's journal owns a trial container (L2651), and the second stop policy disappears (L2289, against L2658-2668). | **PASS** (D1: 8 deletions against 4 additions; D2: category named) |
+| A | single interface method | One layer-5 trial-loop function, holding the reconcile, drain, caps, canary and breaker of L2642-2668, called by both `item_ops.pilot` and `cycle` | Both drivers share one stop policy | (b), (c) | The new function; moving design phase 7 deliverable 1 (design-doc L998) forward into Phase 5. Two journals remain, so L2651's foreign-journal policy remains. | NO. With two journals, reconcile still has to decide across journals. | **FAIL**: this is a reorganisation (D1: 2 against 3; D2: no) |
+| B | control plane (runtime check) | The instance fix: `item_ops.pilot` takes `store.run_lock`, and `reconcile` also replays `var/journal/pilot-*.jsonl` | One run at a time; pilot containers are adopted | none | 2 new call sites; reconcile has to read a second journal | NO | **FAIL** (adds only) |
+
+## Self-Challenge (per surviving candidate)
+
+### Candidate 0: the pilot runs as a cycle
+
+| # | Question | Rejection succeeds? | Grounding provided | Grounding passes? |
+|---|---|---|---|---|
+| Q1 | boundary exists | NO | `cycle_kind` already has the value `pilot` (L910, L953). Side cycles built from `[cycles.<NAME>]` already exist (L2637, L2776, L2817-2822). The `run` order, trial loop and reconcile that would carry the invariant all exist (L2605-2612, L2642-2668). Adding `[cycles.pilot]` takes one table and three branches. | YES |
+| Q2 | language / framework support | NO | The work is plain stdlib Python in one package. The layer rule allows `cli` (layer 7) to import `item_ops` (layer 5) to build the manifest and `cycle` (layer 6) to run it, and allows `cycle` to import `items` (layer 2) to write pilot events (design-doc L288-299). The same pattern is already in this plan twice: the smoke side cycle, which has the pilot's exact row set (L2817-2822), and Phase 9, which already starts pilots from `cycle.run` (L4166). | YES |
+| Q3 | ADR declines (altitude check included) | NO | (a)-(c) No ADR exists for this repository: the worktree tracks no `docs/architecture/` and `git ls-files` lists no file whose name contains `adr`. The ADRs the design assessment cites (ADR-015, ADR-019, ADR-022) belong to agentfactory and govern factories, not this harness's module layout. They were not read here because they are outside the worktree. (d) The nearest recorded decisions are design-doc L297 ("`item_ops` … item validation and pilot") and L982 (design phase 6 deliverable 1). Against them stand design-doc L108 ("`item_ops pilot` in a side cycle") and data.md L189-191. (e) None of these decisions rules out the lift. L297 still holds, because `item_ops` keeps pilot selection. L108 and data.md L189-191 are exactly what the lift builds. The outline's own choice is not signed off: L2284 marks it "proposed reading for human outline review". (f) Does not apply, because there is no ADR remedy to classify. | YES (no ADR exists, and the outline's choice is still open) |
+| Q4 | worse defect class | NO | Three risks were considered. (i) A pilot cycle could reach `rules.decide` or the improvement step (L2612). The plan already branches on `side` and `pilot` kinds in the same way (`cycle_index` counts only `main` manifests, L916, L4167), and pilot records stay under `results/pilot-<id>/` (L2286, L2486), so this is not a new defect class. (ii) Phase 6 grows, and its container-tier ACs must run a pilot before the smoke cycle. That is sequencing, not a defect. (iii) AC-3.4 is traced to Phase 6 instead of Phase 5, and the stated reason for the 5\|6 gate is unchanged (S8 proves the environment recipe, L93, L2516). The separate driver has concrete defects of its own: finished trials are discarded (L2289), its containers are never adopted (L2651), refresh pilots run unguarded (L4166), and it takes no run lock while `lanes` is a hold-constant field (L1355; design-doc L610). | YES |
+| Q5 | outside domain (Phase 0 exception checked) | NO | The concern's domain is running trials in the `evals` package, layers 4-6: `runners`, `item_ops`, `cycle` (design-doc L296-298). The lift stays inside that domain. Its target is also Phase 0 row 1, so the concerning-abstractions exception applies anyway. | YES |
+
+**Counted rejections**: 0.
+
+## Verdict
+
+**Verdict**: Frame artificial. This covers only the concern of how the pilot executes: gotcha L2485 and the rows it forces at L2651, L2292/L3110/L3124 and L4090/L4166. The outline's other boundaries are Frame correct (Phase 0 rows 2-9 answer NO, each with its grounds), and the outline carries the design's Candidate 0 faithfully.
+
+Downstream skills MUST NOT proceed with Phases 5, 6, 7 and 9 as written. The concern "The pilot cannot use Phase 6's spend protection" is a symptom of M13's separate driver. Removing that driver removes the concern without any fix inside it. Phases 1-4 and 8 are not affected.
+
+Required revisions:
+1. **Phase 5.** Remove the execution part of `item_ops.pilot`: its journal, restart rule, stop rule and `PILOT` line (L2284-2292), and `test_pilot_stops_on_usage_limit` (L2400). Replace it with the simpler system from Phase 0: `item_ops.pilot_manifest(ids)` (layer 5, the scope and sealed-item refusal) builds a manifest with `cycle_kind: "pilot"` (L910), and `cli item pilot --max-trials N` (L2374) runs that manifest through `cycle.run`.
+2. **Phase 6** (`cycle`, `plan`, `settings`):
+   - Add `[cycles.pilot]` next to `[cycles.smoke]` (L2817). It selects validated, unsealed, not-yet-piloted items.
+   - Add a required `max_trials` cap in step 2 of the trial loop (L2660).
+   - For the pilot kind: `open_cycle` skips the prediction clause, `plan` runs pass 1 only with no adjacency slot, and the run writes `pilot` events through `items.pilot_outcome` (L2242) instead of stage decisions (L2612).
+   - Delete reconcile's foreign-journal row (L2651) and its note (L2942).
+3. **Phase 7.** Drop the rewrite of the `item_ops.pilot` call site (L3110, L3124). The exemption is keyed on `cycle_kind`, not on a `None` argument.
+4. **Phase 9.** Refresh pilots become a pilot cycle that the run opens, journaled and guarded by the same trial loop. Replace "through Phase 5's `item pilot` path" (L4090), and move the refresh-pilot `plan` line to after reconcile (L4166).
+5. **Traceability.**
+   - AC-3.4 and Phase 5 ACs 9 and 11 move to Phase 6. Phase 5 delivers validated items, S8 and the sealed set admitted unpiloted (L2487).
+   - Cite design-doc L108 and data.md L189-191 as the governing text in Phase 6's Design References.
+   - Record the change against M13 in the outline's open design points.
+
+---
+
+# Peer Review
+
+**Review Date**: 2026-11-29
+**Reviewer**: Claude Code (rootcause-review skill), design-plan-impl step "Peer review the implementation plan outline", issue af-e182fb44
+**Original Analysis Date**: 2026-11-29 (outline header, L3)
+**Target**: this outline, L1-4283. These lines are byte-identical to the committed outline (md5 `dd586c42…`, commit 0775396). The review also covers the Architecture Elevation Assessment above (L4284-4398).
+
+**How the skill was adapted to a plan outline**:
+- "Claims" are the Design References rows, the in-text citations, the current-state claims about this repository, the acceptance-criteria (AC) commands, the Required Changes measured against the design, and the Prerequisites.
+- The "root cause" is the outline's decomposition and dependency chain.
+- The "solution" is the phases' Required Changes and ACs, taken as an executable plan.
+
+**Method**:
+1. The intake gate: `/architecture-elevation` in gate mode, run by a sub-agent. It appended the section above.
+2. Six independent verifiers, one per slice: V1 Phase 1, V2 Phase 2, V3 Phase 3, V4 Phases 4-5, V5 Phases 6-7, V6 Phases 8-9. Each was briefed to try to disprove claims, not to confirm them.
+3. Coordinator checks:
+   - the header, L1-147;
+   - a direct re-read of the elevation gate's load-bearing citations;
+   - an environment re-run of every AC;
+   - confirmation of every finding a verifier left unconfirmed. Each finding is marked CONFIRMED, meaning reproduced or read in the cited text, or PLAUSIBLE, meaning reasoned but not reproducible here.
+
+**Containment limit**: no file outside this worktree was read. That rules out the agentfactory clone `$A`, the formula store `$S` and the Claude Code binary `$CC`.
+- Claims that cite `$A`, `$S` or `$CC` are INCONCLUSIVE, unless in-worktree evidence contradicts them. That evidence is `.designs/2/codebase-snapshot.md`, the tracked files, and the in-worktree copy of `$SK` at `.claude/skills/perfeval-agent/`.
+
+**Line rule**: a bare `L<n>` is a line of this outline. Design files are named, for example `design-doc L108`.
+
+## Review Summary
+
+**Overall Verdict**: PARTIALLY VALIDATED
+**Confidence Level**: High for every finding below, each of which the coordinator re-read in the cited text. Medium overall, for two reasons:
+- the `$A`, `$S` and `$CC` claims could not be checked;
+- no container-tier AC can run here (blocker B1).
+
+The decomposition holds:
+- It has 9 phases.
+- The direct-edge list matches each phase's own Prerequisites.
+- All 10 design phases are covered.
+- 347 of the 434 claims checked validated outright.
+
+The outline is not ready to dispatch as written:
+1. **Elevation gate**: the gate found one artificial frame, M13, which runs the pilot as a second trial driver. The design itself does not choose that shape (Finding 0).
+2. **Major findings**: there are 19. Most are ACs that a wrong implementation passes, or contracts between phases that do not fit together.
+3. **Enforcement**: the ACs score 5/10 on enforcement, so the skill's gate requires **Needs revision**.
+
+## Finding 0 (first finding, from the intake gate): Frame artificial — M13, the pilot as a second trial driver
+
+**Status**: VALIDATED. The coordinator re-read every load-bearing citation.
+
+**Evidence**:
+- **The design's position.** The design places the pilot "in a side cycle": design-doc L108 reads "`item_ops pilot` in a side cycle", and data.md L189-191 reads "in a side cycle of its own".
+- **M13's separate driver (L2284-2292).** M13 builds the pilot as a driver of its own:
+  - It has its own journal.
+  - It discards trials on restart instead of adopting them (L2289).
+  - Its stop rule covers only the monitor's status or `max_trials`.
+  - It has its own `PILOT` line.
+  - It takes no run lock.
+- **Knock-on rows.** That choice forces:
+  - the gotcha at L2485, "cannot use Phase 6's spend protection";
+  - a reconcile row that leaves pilot containers alone and never adopts them (L2651);
+  - an `admit` bypass (L2292), which Phase 7 then rewrites (L3110, L3124);
+  - Phase 9 refresh pilots that run outside the cycle's journal, drain file, caps, canary and breaker (L4090, L4166, against L2658-2668).
+- **Measurement risk.** With no run lock, a pilot can run beside a cycle. The cycle's trials still record `conditions.lanes` as a hold-constant field (L1355). The design keeps lanes constant "because concurrency changes timing" (design-doc L610, T12).
+
+**The simpler system already exists in the outline**:
+- `[cycles.smoke]` (L2817-2822) has the pilot's exact rows.
+- `cycle_kind` already includes `pilot` (L910, L953).
+- `next_slots` already returns baseline slots first (L957).
+
+**Action**: the five required revisions at L4386-4398 above, covering Phases 5, 6, 7 and 9 and traceability.
+
+Under the skill's intake rule, this is the first finding, and the Recommendation cannot be "Proceed".
+
+## Claim-by-Claim Validation
+
+| Slice | Outline lines | Claims checked | Validated | Partial | Inconclusive | Invalidated | Findings (blocker / major / minor / nit) |
+|---|---|---|---|---|---|---|---|
+| Header (coordinator) | L1-147 | 12 | 9 | 3 | 0 | 0 | 0 / 0 / 1 / 2 |
+| Phase 1 (V1) | L148-654 | 60 | 45 | 8 | 3 | 4 | 0 / 6 / 5 / 2 |
+| Phase 2 (V2, + coordinator C-1) | L655-1155 | 57 | 48 | 5 | 2 | 2 | 0 / 2 / 12 / 4 |
+| Phase 3 (V3) | L1156-1701 | 93 | 73 | 16 | 4 | 0 | 0 / 6 / 14 / 2 |
+| Phases 4-5 (V4) | L1702-2509 | 98 | 89 | 6 | 1 | 2 | 0 / 0 / 10 / 7 |
+| Phases 6-7 (V5) | L2510-3458 | 64 | 45 | 7 | 2 | 10 | 0 / 4 / 15 / 5 (one duplicate nit removed) |
+| Phases 8-9 (V6) | L3459-4283 | 50 | 38 | 11 | 1 | 0 | 0 / 1 / 9 / 3 |
+| **Total** | | **434** | **347** | **56** | **13** | **18** | **0 / 19 / 66 / 25**, plus Finding 0 |
+
+### Claim 1: The 9 phases cover the design's 10, numbered by dependency order
+**Status**: VALIDATED
+**Verification method**: read the design phase headings and every phase's Prerequisites.
+**Evidence**:
+- The design has 10 phase headings (design-doc L895, 913, 930, 946, 964, 980, 996, 1014, 1030, 1047).
+- Design phases 2 and 3 merge into Phase 2.
+- Design phase 3 "runs in parallel with phase 2" (design-doc L937), so the merge reorders no dependency.
+
+### Claim 2: The direct-edge list (L44-53) governs, and matches each phase's Prerequisites
+**Status**: VALIDATED
+**Verification method**: extracted every `### Prerequisites` block with awk.
+**Evidence**: every edge matches: 1→2; 2→3; 3→4; 3,4→5; 2,3,4,5→6; 6→7; 6,7→8; 7,8→9.
+
+### Claim 3: The hard boundaries rest on spike records
+**Status**: PARTIALLY VALIDATED
+**Evidence**:
+- S3 (design-doc L949-950) and S8 (design-doc L982-984) are cited correctly.
+- The rung citation is wrong (H-2).
+
+### Claim 4: Every AC is a runnable bash command with an `# Expected:` line, and fails on today's tree
+**Status**: VALIDATED
+**Evidence**: see Environment Verification. On a greenfield tree, failing today is close to trivial, so this says little about AC strength (Claim 5).
+
+### Claim 5: Each AC proves the design criterion it names
+**Status**: PARTIALLY VALIDATED, and INVALIDATED for the ACs listed under Gap G1.
+**Evidence**: verifiers built a stub or wrong implementation for each such AC, and it still passed. Reproduced cases:
+- V1-1: `check-private` always exits 0, yet all Phase 1 ACs pass.
+- V2-7: AC 5's single fixed point.
+- V3-7: AC 5 passes with no `test_collect.py`.
+- V4-4.7: ACs 9-10 pass on stub rows.
+- V6-2 and V6-3: the checkers print `OK` on wrong records.
+
+### Claim 6: Each phase is self-contained, and its Required Changes cover its design phase
+**Status**: PARTIALLY VALIDATED
+**Evidence**:
+- No design deliverable is missing outright.
+- Contracts between phases are inconsistent in 13 places (Gap G2).
+- Phase 9 has no cycle path for the later agent kinds (V6-10).
+
+### Claim 7: Departures from the design are documented as Proposed readings, never silently fixed
+**Status**: PARTIALLY VALIDATED
+**Evidence**: departures that are stated as fact, or as a reading of an undefined term, are listed under Gap G3. Examples:
+- V2-1: median instead of largest.
+- V3-10: three identity fields.
+- V5-11: the S9 fallback is narrowed.
+
+### Claim 8: Current-state claims about this repository
+**Status**: VALIDATED, with one count error.
+**Evidence**:
+- The tracked set is the six `.agentfactory/*.json` files, `.gitignore`, `LICENSE` and `README.md`.
+- `.gitignore` has 40 lines; L37 is `pro-data/` and L40 is `IMPLREADME.md`.
+- `models.json` holds 16 profiles, not 17 (V2-14).
+
+### Claim 9: External facts (`$A`, `$S`, `$CC`)
+**Status**: INCONCLUSIVE because of the containment limit.
+**Evidence**:
+- About 90 `$A/...:line` citations were cross-checked against `.designs/2/codebase-snapshot.md` and the investigation files. None was contradicted.
+- One `$CC` fact conflicts between phases (V5-6, `--verbose`).
+
+## Code Reference Verification
+
+| Reference | Claimed | Actual | Status |
+|---|---|---|---|
+| `.gitignore` | 40 lines; L37 `pro-data/`, L40 `IMPLREADME.md` | identical (`git show HEAD:.gitignore`) | VALIDATED |
+| `.agentfactory/models.json` (L717) | 17 profiles | 16 profiles; both named profiles present | INVALIDATED (nit, V2-14) |
+| `.agentfactory/models.json` L30 (L2495) | the sub-agent routing key | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | PARTIALLY VALIDATED (V4-5.5) |
+| design-doc L937 (header cites L938) | "runs in parallel with phase 2" | the text is at L937 | PARTIALLY VALIDATED (H-1) |
+| design-doc L917, L189-197 (header cites L921-928, L274-276) | S1/S2/S5 choose the rung | L274-276 is the S3 `sudo` fallback | PARTIALLY VALIDATED (H-2) |
+| design-doc L108; data.md L189-191 | the pilot runs in a side cycle | identical | VALIDATED (Finding 0) |
+| source.md L682-684; scale.md L131 | `screen-v1` compares the median saving with the "largest" baseline difference | the outline (L971) uses the median baseline difference | INVALIDATED (V2-1) |
+| design-doc L50 (C-WE-H) | every dashboard page carries the claim limits and the repository list | the Phase 7 dashboard spec has neither | INVALIDATED (V5-3) |
+| security.md L104-107 | cloud-provider selectors must be asserted absent | missing at L854, L857 and L993 | PARTIALLY VALIDATED (V2-9) |
+| `$SK` `perfeval.py` L719, L727 (in-worktree copy) | raw tokens are recoverable from the IE-weighted parts | parts are rounded per step; grader sessions carry no per-part tokens | INVALIDATED (V5-4) |
+| outline L893 (digest kind) against L1910 and L2279 | one digest kind | `sha256:<hex>` does not match `^[0-9a-f]{64}$` | INVALIDATED (V2-2) |
+| outline L777 (`evals.l3.key`) against L1686 | a monitor edit changes the L3 identity | the monitor bytes are not a key input, so a cached L3 is reused | INVALIDATED (V3-4) |
+| `$A/...`, `$S/...`, `$CC` (about 90 citations) | various | not readable under containment | INCONCLUSIVE |
+
+## 5-Whys Logic Chain Review (here: the dependency chain and the hard boundaries)
+
+| Link | Logical flow | Evidence support | Status |
+|---|---|---|---|
+| 1 \| 2 merge gate | The hooks, CI and ruleset must be on `main` before any other code is pushed | design-doc L911 supports it. No AC proves the hooks are installed (V1-3). | PARTIALLY VALIDATED |
+| 2 \| 3 | The construction rung comes from S1, S2 and S5 | design-doc L917 supports it. The header citation is wrong (H-2). | VALIDATED (citation fix needed) |
+| 3 \| 4 | The grader needs Phase 3's host fields and sealed diff | design-doc L484, L976; data.md L152 | VALIDATED |
+| 4 \| 5 | Admission needs `graders.validate` | It does, but `Validation`'s fields are undefined (V4-4.2) | PARTIALLY VALIDATED |
+| 5 \| 6 | The cycle runs only S8-proven environments | design-doc L982-984 supports it. With M13 lifted, the pilot moves into Phase 6 and the gate's stated reason is unchanged (L4375). | VALIDATED |
+| 6 \| 7, 7 \| 8, 8 \| 9 | Deferrable increments, each with its own AC-INC row | design-doc L154-156 (the header cites L152-156, H-3) | VALIDATED |
+| Phase 8 → Phase 3 back-reference | Phase 8 relies on Phase 3's `identity` voiding a missing or changed formula digest | Phase 3 never specifies that check (V3-6) | INVALIDATED |
+
+## Environment Verification
+
+**Environment tested**: this worktree. It is the factory container: Python 3.12.3 and git 2.43.0, with no container runtime (B1), no subscription token (B2) and no `pro-data`.
+
+**Tests performed**:
+1. **Every AC block and every single AC, re-run.** Each runs in a fresh clone of HEAD, extracted from L1-4283 by the GATE 0 extractor. The output went to `.jidoka-scratch/peer-review/env/`.
+   - Result: 54 blocks and 108 ACs. Zero exited 0: 146 exited 1, 10 exited 127 and 6 exited 2.
+   - The exit codes are identical to GATE 0's `2b-all.txt`.
+2. **Original content intact.** The first 4283 lines have the same md5 as the committed outline, so the elevation append modified no existing content.
+3. **Verifier reproductions.** All were run in scratch copies inside the worktree:
+   - Python regex runs: V1-4 token grammar, V2-2 digest kind, V2-11 scrubber, V3-9 `gh`-call regex.
+   - A unittest loader simulation: V1-1 and V3-7.
+   - git worktree hook placement: V1-2.
+   - Bare-remote HEAD: V2-3.
+   - Statistics recomputed: V2-7, giving 0.2485 and 0.262.
+   - jq and Python checkers run on synthetic records: V6-2, V6-3 and V4-4.7.
+4. **Not testable here.** Every container-tier AC (needs B1 or B2), the `$A`/`$S`/`$CC` claims, and GitHub API behaviour (V1-6, V1-12).
+
+## Falsification Attempts
+
+Each attempt below disproved the claim it targeted:
+
+| Attempt | Result |
+|---|---|
+| Can `check-private` be a no-op while every Phase 1 AC passes? | Yes. `-k` patterns are ORed, and `ran>=1` accepts one test (V1-1, reproduced). |
+| Can a hook be installed where git never runs it? | Yes. In a linked worktree, `--git-dir` ≠ `--git-common-dir`, and the plain-repo tests cannot tell them apart (V1-2, reproduced). |
+| Does the token grammar catch `acme-corp.`, `org/repo` and `bob@x.io.`? | No (V1-4, reproduced). |
+| Does Phase 2's schema accept Phase 4's grade record? | No: `sha256:` is rejected (V2-2, reproduced). |
+| Does the smoke AC match the planner? | No: the planner gives 3 slots and the AC expects `done=2/2` (V5-1, derived from L945-948). |
+| Can a promotion AC pass with no held-out items ever admitted? | Yes. `condition=held_out_missing` prints `OK` (V6-2, reproduced). |
+| Can AC 12 pass with no pilot at all? | Yes. `unpiloted` is accepted on tuning items (V6-3, reproduced). |
+| Would a correct design-plan-impl output, this outline included, pass `graders.design_plan`? | No. Design References rows cite basenames, so "path exists" fails; 214 of the 449 table rows have no `Lines` cell in the stated form (V6-1, counted on this file). |
+| Is the decomposition wrong: a missing design phase, or a forward dependency? | **Not disproved.** Every design phase maps, and every direct edge points backward. The one forward reference found is in an enum: V2-17, `held-constant:*` depends on Phase 3's file. |
+
+## Gaps Identified
+
+Five cross-cutting patterns cover most findings. A systemic fix per pattern is preferred over patching each finding.
+
+- **G1. ACs that do not discriminate.** A wrong or stub implementation passes them. GATE 0 checked only "red on today's tree", which is trivial on a greenfield tree.
+  - Findings: V1-1, V1-9, V2-5, V2-6, V2-7, V2-12, V3-7, V3-8, V3-20, V4-4.7, V4-5.10, V5-1, V5-18, V5-22, V6-2, V6-3, V6-5, V6-12.
+- **G2. Contracts between phases that do not fit.**
+  - Findings: V2-2, V2-10, V2-17, V3-4, V3-6, V4-4.2, V4-4.6, V4-5.3, V5-2, V5-5, V5-16, V6-8, C-1.
+- **G3. Departures from stated design rules** presented as fact, or as a reading of an undefined term, without quoting the rule they change.
+  - Findings: V2-1, V3-10, V4-4.3, V4-5.6, V4-5.8, V5-11, V5-15, V1-7, V6-4.
+- **G4. Privacy and isolation wall.** The wall rests on mechanisms the ACs do not exercise end to end.
+  - Findings: V1-2, V1-3, V1-4, V1-5, V1-6, V1-12, V2-9, V3-5, V6-6.
+- **G5. Measurement validity (identity and `comparable`).** The list of held-constant fields is incomplete and wrongly scoped.
+  - Findings: V3-1, V3-2, V3-3, V3-4, V3-6, and the `lanes` risk in Finding 0.
+
+### Major findings (19)
+
+| ID | Phase | Lines | Defect | Failure scenario | Correction | Status |
+|---|---|---|---|---|---|---|
+| V1-1 | 1 | L533, L545, L561, L577, L582, L593 | Multi-name `-k` ACs accept `ran>=1`, because the runner ORs patterns (L412) | `check-private` always exits 0 and 7 design-named tests are absent, yet every Phase 1 AC passes | Pin the exact `ran=N` per AC, or loop name by name. Add a direct AC that stages a canary and runs `check-private --staged`, expecting rc=1 and one `hit:` line | CONFIRMED (reproduced) |
+| V1-2 | 1 | L387, L429-430, L504, L512, L560-564 | The hook tests use plain temp repos and a self-written stand-in for af's delegator, and doctor ignores the session's `core.hooksPath` | `hooks install` built on `--git-dir` lands in `.git/worktrees/<wt>/hooks`, which git never reads, so agent commits go unchecked while AC 6 is green | Test from a linked worktree. Assert the install path is `--git-common-dir`/hooks. Have doctor check the effective `core.hooksPath` delegates to it | CONFIRMED (reproduced; the af-delegator part is reasoned) |
+| V1-3 | 1 | L596-604; L88, L644 | The design AC "No other code is pushed before this phase's hooks are installed" (design-doc L911) has no AC. AC 11 checks module names only | Phase 1 merges, the hooks are never installed, every Phase 1 AC passes, and Phase 2 agents commit with no local layer | Add a `[needs B3]` AC: `./evals hooks status` shows all three hooks installed. Make the 1\|2 gate require `hooks: ok` and `ruleset: ok` | CONFIRMED |
+| V1-4 | 1 | L316-318, L358, L406 | `candidate_tokens` excludes `/`, so no token is ever path-shaped. Trailing punctuation stays attached to the token | Markers for `acme-corp` and `/home/op/prod-factory` miss "at acme-corp." and "…/prod-factory/notes." | Use a specified grammar: strip trailing punctuation, add a separate path tokenizer, make `--digest` refuse a literal the tokenizer cannot produce, and add one test per form | CONFIRMED (regex reproduced) |
+| V1-5 | 1 | L290, L316, L460-465, L575 | The key file's encoding and minimum length are unspecified. CI writes the secret as text; AC 8 uses 32 binary bytes | A base64-stored secret gives CI different key bytes, so the keyed layer fails open in CI. An empty key is a valid HMAC key | Use 64 hex characters with `bytes.fromhex(strip())` and exit 2 otherwise. Add a `keycheck` digest line. Add empty-key and wrong-key tests | CONFIRMED (omission); the CI consequence is PLAUSIBLE |
+| V1-6 | 1 | L294 against L373; header L118-120 | B5 is called "read-only", but `bypass_actors` is returned only with write access, and its absence fails closed | With the read-only token, every `doctor` and `run` exits 2 forever. With a writable token, the container can edit the very ruleset it verifies, and that residual is not stated | Name the exact permission, state the residual, and confine the credential to doctor's call; or record it as an operator decision | CONFIRMED (contradiction in the text) |
+| V2-1 | 2 | L971 | `screen_v1` uses the median baseline-to-baseline difference. The requirement says "larger than the largest" (source.md L682-684; scale.md L131) | With differences 0.02, 0.03 and 0.30 and a candidate median of 0.27, the outline passes the candidate and the requirement fails it. `simulate_oc` then prints characteristics for the wrong rule | Keep "largest" (the maximum over items). Leave only the unit and the pairing as the proposed reading | CONFIRMED |
+| V2-2 | 2 | L893 against L809, L1910, L2279 | The digest kind is `^[0-9a-f]{64}$`, but `runtime` returns `sha256:…` and the grade and event records carry it | Phase 4's `write_record` raises on `grader.image_digest`, or the kind is widened after trial records exist, without a version bump | Define the digest kind as `^sha256:[0-9a-f]{64}$`, or strip the prefix in `runtime` in one place, and align L1910 and L2279 | CONFIRMED (regex) |
+| V3-1 | 3 | L1274, L1316, L1320-1323 | "start ≠ end gives void" is undefined when there is no `instance_end`. Rule 7 runs before rules 11, 12 and 14, which are exactly the paths with no `instance_end` | Hard-ceiling, task-escalation and PR-open trials become `void` instead of `finished`, and their slots end unresolved | Apply the start=end check only when `instance_end` exists. Otherwise compare the start digest with the requested digest (V3-6). Add a fixture test | CONFIRMED (spec ambiguity) |
+| V3-2 | 3 | L1353-1355 against L1476, L1480, L1686, L1297 | The hold-constant list lacks posture and `sudo` state, the L3 or monitor version, `host_os` and `cpu_count`, though the text says comparisons across them are void | Posture A and B trials, or trials on two monitor versions, are compared as equal | Add these fields to `project_fields`, or delete the "never comparable" claims and state the residual risk | CONFIRMED |
+| V3-3 | 3 | L1297, L1348-1358 | `comparable` checks fields "across all trials of a comparison", but `grade.image_digest` differs per item | Every multi-item comparison is void, or the check is weakened until it checks nothing | Scope each field as per-item or per-comparison. Add a two-item test that is not voided | CONFIRMED (by text) |
+| V3-4 | 3 | L767, L777, L858 against L1583, L1686 | `evals.l3.key` = digest(L1, start_tree, formula, posture) leaves out the monitor's bytes. L767 says the build context holds `monitor.py` from Phase 3 on, but no step copies it | An edited monitor silently runs from a cached L3, so the identity no longer reflects the code that ran | Copy `monitor.py` in `l3_image`. Fold `sha256(monitor.py)` into the key and the posture digest. Add a test that editing the monitor changes the key | PARTIALLY CONFIRMED (key omission confirmed; the context half is stated only as intent) |
+| V3-5 | 3 | L1477-1480, L1558, L1590 | With the `KEEP_SUDO=1` fallback the agent is root, yet only `managed-settings.json` is bound read-only | The agent can edit the monitor, its status file, its mirror, and the `managed-settings.d/` drop-ins | Bind those paths read-only from outside, or record the posture's weaker guarantees and make its trials non-comparable (V3-2) | CONFIRMED (deductive) |
+| V3-6 | 3 → 8 | L1274, L1490 against L3916-3917 | Phase 8 relies on Phase 3's `identity` to void a missing or unequal formula digest. Phase 3 has no such rule and no enum value for it | A trial whose af omitted `formula_digest` (it is `omitempty`) passes as the candidate | Add to `identity.validity`: the start digest must be present and equal the requested digest, plus a `formula-digest-mismatch` enum value and tests | CONFIRMED |
+| V5-1 | 6 | L2929 (AC 11) against L945-948 | The planner gives the smoke cycle 1 pass-1 slot plus 2 round-1 slots = 3, but the AC requires `done=2/2` | A correct implementation fails AC 11, or the planner gets special-cased | Expect `done=3/3`, or give side cycles a stated pass-1-only rule | CONFIRMED (derived) |
+| V5-2 | 7 | L3131-3132, L3211-3212; Phase 6 L2741-2757 | From Phase 7 on, every non-baseline row needs a `[[row]]`, and the no_formula row is included. No Phase 7 file creates a prediction file with a no_formula row, and v1 files are not rewritten | `admit` returns `prediction-missing`, so the increment-2 cycle cannot open and ACs 10-11 fail | Ship `predictions/<increment-2 cycle>.toml` (v2) with candidate and no_formula rows, and say whether `next_rows` applies to side cycles | CONFIRMED (by text) |
+| V5-3 | 7 | L3238-3264; tests L3312-3324 | C-WE-H (design-doc L50; ux.md L137) requires claim limits and the repository list on every dashboard page. `dashboard_data` has neither, and no test checks them | The leaderboard publishes no detectable-drop figure and no repository list | Add `claim_limits` and `repositories`, render them on every section, and test them | CONFIRMED |
+| V5-4 | 6 | L2725, L2874, L2953 | `test_breakdown_reconciles_with_volume` asserts raw-token equality, but perfeval rounds each weighted part (perfeval.py L719) and gives grader sessions no parts (L727) | A correct implementation fails the test, or the test is weakened until it checks nothing | Reconcile per field (exact for output tokens), with a stated tolerance or grader exclusion; or reconcile on IE | CONFIRMED (code read; rounding reproduced) |
+| V6-1 | 9 | L4069-4073, L4196, L4213 | `graders.design_plan` assumes a `Lines` grammar of `L12-40` and paths that exist. Real design-plan-impl output, this outline included, uses basenames, comma lists, `—`, `n/a` and `$A/` | A correct outline fails "path exists" on every Design References row, so the formula's trials always fail; or unparseable rows are silently skipped | Define the grammar from a real outline: comma ranges, non-citation tokens, placeholder prefixes counted apart, and basenames resolved against the design directory. Add a real fixture | CONFIRMED (counted on this file) |
+
+## Errors Found
+
+These are factual errors in citations and counts. None changes a design decision. All are CONFIRMED.
+- **H-1** (nit): L938 → design-doc L937.
+- **H-2** (minor): L921-928 and L274-276 → design-doc L917, L189-197 and L925.
+- **H-3** (nit): L152-156 → L154-156.
+- **V1-8** (nit): L172 labels design-doc L856 (gap 36, design phase 4) as rows 28 and 35.
+- **V2-14** (nit): L717 "17 profiles" → 16.
+- **V2-15** (nit): L755 cites the count to G8; it is at phase-1.md L124.
+- **V3-21** (nit): L1297 (cites L832, the text is at L831); L1489 (L575 → L577); L1693 (L160-162 → L155-159); L1416 (`phase-5.md File 2` means outline Phase 5); L1409 (`cap_s: int` while `None` is passed).
+- **V4-4.1** (nit): L2144 names a Phase 2 rename that does not exist.
+- **V4-4.3** (nit): L2122's "not verdicts" is not in design-doc L886.
+- **V4-5.5** (nit): L2495 cites models.json L30 for the wrong key.
+- **V4-5.6** (nit): L2294-2296 overstates design-doc L547.
+- **V5-21** (nit): L2851 (C-SEED-4 is L55); L2798 (api.md L43, L54); L3211 (DD L648 is ADR-029).
+- **V6-11** (nit): L3577 (L506); L3532 and L4024 (`perfeval.py` L478-479); L3528 and L4000 (C21 L194); L3957 (L1053); `promotion-v1` (L1033); L3968 (L278-286); L4089; L4192 (label `refresh_api_max = 300` as unmeasured).
+
+## Solution Assessment
+
+**Proposed fix adequacy**: Partially adequate. The Required Changes are detailed, well cited and buildable phase by phase. The 19 majors and Finding 0 must be fixed before dispatch.
+
+**Systemic**: Partly.
+- The M13 lift is systemic: it deletes the second trial-running control plane and needs no per-case code.
+- Most verifier corrections are local edits. For each gap pattern, the review requires the systemic form:
+  - **G1**: the runner interlock below, not per-AC patches.
+  - **G2**: one schema owner for each shared format, such as the digest kind or the `Validation` and `TrialOutcome` shapes, defined once in the phase that creates it and cited by every later phase.
+  - **G3**: a departure ledger in the header. Every Proposed reading that changes a stated rule quotes the rule's line and is listed for the human outline review.
+
+**Completeness**:
+- Phase 9 has no path that opens a cycle for the later agent kinds (V6-10).
+- AC-INC-4(vi), "appears on its own leaderboard", is never exercised end to end.
+
+**Risk assessment**:
+- The highest risk is a false sense of safety from green ACs: G1 means "all ACs pass" does not imply "the design's criteria hold".
+- Next is the privacy wall (G4). Its failures cannot be undone once public (design-doc L610, T10).
+
+### Enforcement Analysis
+
+1. **Can the original failure still occur after this fix?** YES. The failure in question is an implementation that follows the outline but misses a design acceptance criterion, while its ACs pass.
+   - V1-1: a no-op `check-private` passes every Phase 1 AC.
+   - V2-7: a sizing function that ignores `p01` passes AC 5.
+   - V6-2: a promotion stage that never admits held-out items passes AC 11.
+2. **What type of enforcement does the fix use?**
+   - [ ] Mechanical interlock (code prevents the action)
+   - [x] Runtime guard (code detects and blocks at runtime): the AC commands and unit tests are executable checks.
+   - [x] Instruction/configuration (relies on correct interpretation): many ACs bind only if the implementer happens to write the named tests (G1).
+   - [ ] Advisory only (comments, docs, warnings)
+3. **Enforcement Score**: **5/10**. The checks are executable, but their selectors and Expected values do not bind the behaviour they name.
+4. **What would a mechanical interlock look like for this problem?**
+   - **(a) Strict runner (Phase 1 File 10).** Make `./evals test` count each `-k` pattern that selects zero tests as a failure, so `failed>0` and the exit is non-zero. Print `ran` per pattern. Then a missing design-named test fails every AC that names it, now and in every later phase.
+   - **(b) Exact counts.** Every AC that names tests passes one `-k` per name and pins `ran=<N>`, with N equal to the number of names. Module-wide selectors (`-k test_<module>`) are allowed only beside an exact count.
+   - **(c) A negative control for each safety-critical rule.** Each must fail against a stub. Examples: a canary staged through `check-private` outside the unit tests; a `sha256:` record through `schema`; a hook committed from a linked worktree; `mcnemar_power(10, 0.40, 0.05) = 0.262`; a held-out-missing promotion record that must be rejected.
+   - **(d) A stub run in the outline-quality gate.** Extend GATE 0's 2b check from "red on today's tree" to "red against a stub implementation". Each AC is run against a generated tree where every named function returns a constant and every named test is `pass`. An AC that is green there is rejected.
+
+**GATE**: the Enforcement Score is below 7, so the Recommendation is "Needs revision" and includes interlocks (a)-(d).
+
+## Final Verdict
+
+**Root Cause Claim** (the decomposition, the dependency chain and the hard boundaries): **VALIDATED**. Three citation fixes are needed: H-1, H-2 and H-3.
+**Solution Claim** (the Required Changes and ACs as an executable plan): **PARTIALLY VALIDATED**.
+**Recommendation**: **Needs revision**. In order:
+1. Apply the M13 lift (Finding 0; the revisions at L4386-4398).
+2. Add the AC interlocks (a)-(d) above.
+3. Fix the 19 majors in the table above.
+4. Fix the minor findings and nits in the register below. The minors touch implementability; the nits are citations.
+
+Phases 1-4 can be revised in parallel with the M13 lift, which affects only Phases 5, 6, 7 and 9.
+
+## Reviewer Notes
+
+- **Strengths**:
+  - The citation discipline is high: 347 of 434 claims checked validated outright, and only 18 were contradicted.
+  - Every Design References row was checked.
+  - The direct-edge list and scope proportionality are sound.
+  - The outline flags many of its own choices as Proposed readings. M13 itself was flagged, which is why the elevation gate could act on it.
+  - Gotchas carry real investigation evidence.
+- **Assembly hazard**: this Peer Review and the Architecture Elevation Assessment exist only in this assembled file, not in `.jidoka-scratch/outline/{header,phase-N}.md`. Running `.jidoka-scratch/outline/assemble.sh` would drop both. Revise the sources and re-append both sections, or edit this file directly.
+- **Containment**: one verifier mistyped two Read paths outside the worktree. Both returned "File does not exist", so nothing outside was read or written. The coordinator's own `git -C` on the `$A` clone raised a containment alarm early in this step. After that, no file outside the worktree was touched.
+- **Evidence files**: the per-verifier evidence is under `.jidoka-scratch/peer-review/verify-V{1..6}.md`, with the environment re-run under `.jidoka-scratch/peer-review/env/`. These files are untracked. This section is meant to stand alone without them.
+
+### Register of minor findings (66) and nits (25)
+
+| ID | Sev | Phase | Lines | Defect → correction | Status |
+|---|---|---|---|---|---|
+| H-2 | minor | header | L88-94 | Wrong citation for the rung gate → cite design-doc L917, L189-197, L925 | CONFIRMED |
+| H-1 | nit | header | L67 | "design-doc.md L938" → L937 | CONFIRMED |
+| H-3 | nit | header | L95 | "AC-INC row (L152-156)" → L154-156 | CONFIRMED |
+| V1-7 | minor | 1 | L451-476, L647 | `check-private` never runs on macOS CI, although design-doc L898 and integration.md L315 require it, and L315 is wrongly listed as superseded → add a non-required macOS step, or record the deviation | CONFIRMED |
+| V1-9 | minor | 1 | L520-521 | The "no af invocation" grep is evaded by `"af"` and `$AF` → use a non-word-bounded match; the tripwire test drives every subcommand | CONFIRMED (reproduced) |
+| V1-10 | minor | 1 | L236, L259 | The image build uses cwd-relative `-f docker/control.Dockerfile docker/` and the shim never `cd`s → use `$ROOT/...`; add a test that calls the shim from a subdirectory | CONFIRMED |
+| V1-11 | minor | 1 | L231-233 against L629 | The daemon-unreachable lane rule contradicts the gotcha → state one rule and test it | CONFIRMED |
+| V1-12 | minor | 1 | L483-488, L463-465, L650 | The required check has no `integration_id`, and on `pull_request` the checker comes from the PR's own ref → pin the Actions app; use the base-ref checker and markers; or state both residuals | CONFIRMED (no `integration_id`); the exploit is PLAUSIBLE |
+| V2-3 | minor | 2 | L770, L834-842 | The seed branch is never fixed, so `bare_remote_steps` fails when the seed is on `master` and `b=main` → `git init -b <default_branch>`, or assert the branch | CONFIRMED (git 2.43) |
+| V2-4 | minor | 2 | L805, L812-814, L870 | `runtime` has no `network_connect`/`network_disconnect`, but the proxy needs two networks and rung B swaps networks → add both, with argv tests | CONFIRMED |
+| V2-5 | minor | 2 | L1037-1044 | ACs 2-3 select whole modules → name the design tests (G1) | CONFIRMED |
+| V2-6 | minor | 2 | L1019 against L1046-1049 | Five `test_plan` tests, including AC-2.3 (vi), are in no AC → add them, or run `-k test_plan` with an exact count | CONFIRMED |
+| V2-7 | minor | 2 | L1051-1072 | ACs 5-7 pin only degenerate cases → add `mcnemar_power(10,0.40,0.05)=0.262`, one feasible `pairs_needed` case, and two noise fixtures that must differ | CONFIRMED (recomputed) |
+| V2-8 | minor | 2 | L757, L882, L1026 | `test_web_tools_denied` has no positive control, and nothing places `.mcp.json` or the probe server → copy both in; assert they are listed without the managed file | PLAUSIBLE |
+| V2-9 | minor | 2 | L854, L857, L993 | The billing checks omit the cloud-provider selectors that security.md L104-107 requires → add them, or prove they are unreachable | CONFIRMED (omission) |
+| V2-10 | minor | 2 | L855 against L738, L826, L859, L987 | `assert_before_launch` calls `configs.admit`, against the plain-argument rule → use a pure `profile_key_refusals` helper | CONFIRMED |
+| V2-11 | minor | 2 | L829-833 | The scrubber refuses hex colours and "GitHub.com" in prose, and no handler for `ScrubError` is named → case-insensitive removal, `(?<![\w&])#\d+\b`, and an admission reason | CONFIRMED (reproduced) |
+| V2-12 | minor | 2 | L879, L1094-1103 | AC 12 never checks S1's `result`, and `rung` is ambiguous → require `result == "pass"`; define `rung` as the passing rung | CONFIRMED |
+| V2-13 | minor | 2 | L990, L1145 | The `config_id` gotcha omits design-doc L565, which lists lineage fields as content-addressed → cite L565 beside L832 and api.md L224 | CONFIRMED |
+| C-1 | minor | 2 | L1009 against L297, L305, L1995 | Phase 2 File 17 re-sets `repeats`, `lanes`, `max_attempts_per_slot` and `speed_gain_min`, which Phase 1 File 5 already writes. A repeated TOML key is a `tomllib` parse error, and Phase 4 guards this only for `c2_pass_threshold` → write "already present; do not add" for those four keys | CONFIRMED |
+| V3-7 | minor | 3 | L1611, L1615, L1619 | ACs 3-5 pass with one stub per module, and AC 5 passes with no `test_collect.py` at all → name the tests with exact counts | CONFIRMED (simulated) |
+| V3-8 | minor | 3 | L1622-1624 | AC 6 passes on placeholder data, including the outline's literal template key → assert key shapes, `af_checks` order and price keys | CONFIRMED (ran) |
+| V3-9 | minor | 3 | L1298 | The `gh`-call regex misses quoted and absolute-path calls and flags text inside strings → use `shlex`, as L4094 does, and match argv[0]'s basename | CONFIRMED (reproduced) |
+| V3-10 | minor | 3 | L1276, L1281, L1283 | Three silent departures from design-doc L123, L752 and data.md L102, L106 → mark each a Proposed reading and quote the rule (G3) | CONFIRMED |
+| V3-11 | minor | 3 | L1211, L1259, L1287 | af's `intervention` step-record kind is ignored → list all seven kinds with fixtures | PLAUSIBLE |
+| V3-12 | minor | 3 | L1389, L1401, L1662 | Watchdog nudges reset the stall clock, so the 300/600/900 s timeline cannot happen → exclude nudge turns from activity | PLAUSIBLE |
+| V3-13 | minor | 3 | L1388, L1392, L1432, L1462 | The clean done path has no final mirror pass or teardown → stop agent processes, mirror, then write the status | PLAUSIBLE |
+| V3-14 | minor | 3 | L1387, L1395, L1562 | It is ambiguous whether a transient API error tears the trial down, and two fault modes have no expected outcome → make only usage-limit and auth terminal; specify the outcome of every mode | PLAUSIBLE |
+| V3-15 | minor | 3 | L1412-1416, L1554-1555 | `TrialOutcome` and the step that builds the trial record are unspecified → define both | CONFIRMED |
+| V3-16 | minor | 3 | L1593 against L476; L1640-1648 | The new CI job duplicates Phase 1's ubuntu container step, and the isolation AC needs a token file → replace the step; use a dummy token, or label the AC B2 | CONFIRMED |
+| V3-17 | minor | 3 | L1268, L1296, L1498 | `UnknownModelPrice` at trial time has no status mapping → map it to an explicit outcome and test it | PLAUSIBLE |
+| V3-18 | minor | 3 | L1313-1344 | The subject-class and respawn vocabularies are not mapped onto the classifier rules → add both mapping tables | CONFIRMED |
+| V3-19 | minor | 3 | L1453, L1466-1469, L1482 | Writing `sealed: true` contradicts the single no-clobber publish → keep `sealed` outside the archive | PLAUSIBLE |
+| V3-20 | minor | 3 | L1503, L1536, L1549, L1606-1608 | The "all encodings" redaction test can pass without percent-encoding → use a secret with reserved characters; assert the three forms are distinct | CONFIRMED |
+| V4-4.2 | minor | 4 → 5 | L1863-1867, L1901, L2262-2265 | `Validation`'s return shape is undefined, and the reference and probe may reuse one run id → define the fields; use consecutive `<n>` | PLAUSIBLE |
+| V4-4.4 | minor | 4 | L1965-1969 | The `c2_project` fixture yields `no_tests`, not the asserted four-way result → have the agent diff edit `test_calc.py` | PLAUSIBLE |
+| V4-4.5 | minor | 4 | L1801, L1875-1881 | Grade `n` is counted from records only, so a crash after the archive publish wedges re-grading → take the max over records and archives | PLAUSIBLE |
+| V4-4.7 | minor | 4 | L2090-2108 | ACs 9-10 pass on stub rows and stub locks → assert non-empty classifiers, transitive locks and a real buildx line | CONFIRMED (ran) |
+| V4-5.1 | minor | 5 | L2218 | The AC-8.5 retirement rule is assigned to Phase 7; it belongs to Phase 9 (design-doc L1052; L4090). V5-23 is the same finding | CONFIRMED |
+| V4-5.2 | minor | 5 | L2348 against L2482 | Option B ownership: the sketch keeps root, the gotcha changes it → state one rule in both places | CONFIRMED |
+| V4-5.3 | minor | 5 | L2278 against L1864 | The validation `reason` enum lacks `missing-test-group` and an L2-build failure → add both | CONFIRMED |
+| V4-5.4 | minor | 5 | L2377, L2351-2356 | S8 runs once per repository but gates per `env_id` → run it per `env_id`, or gate per repository | PLAUSIBLE |
+| V4-5.9 | minor | 5 | L2262-2263 | The start-tree check compares the commit object, not the working tree → also run `git diff --quiet <base> --` | PLAUSIBLE |
+| V4-5.10 | minor | 4-5 | L2058-2088, L2409-2452 | Name-only ACs accept vacuous tests, and AC 8 accepts ids that are not content-addressed → add one content check per criterion | CONFIRMED (ran) |
+| V5-5 | minor | 6 | L2669 | Stale reason: "`rules` may not import `identity`" (design-doc L458, L505-506) → drop the reason | CONFIRMED |
+| V5-6 | minor | 6 | L2678 against L3057, L3163, L3423 | The canary argv omits `--verbose`, which Phase 7 states is required → add it | CONFIRMED (contradiction); the binary fact is INCONCLUSIVE |
+| V5-7 | minor | 7 | L3130, L3143, L3211 | The one-factor rule has no baseline exemption → exempt the baseline row | CONFIRMED |
+| V5-8 | minor | 6 | L2636; L393 | Parser defaults (`--repeats 3`) collide with "a different value on an open cycle is refused" → make the defaults `None` | CONFIRMED |
+| V5-9 | minor | 6 | L2733, L2808 | `perfeval CYCLE AGENT` has no rule for which trials form the view (design-doc L852) → add `--config`, defaulting to the current best | PLAUSIBLE |
+| V5-10 | minor | 6 | L2731, L2736 | Transcripts are placed where the skill does not look → place them under `$HOME/.claude/projects` in the analysis container | PLAUSIBLE |
+| V5-11 | minor | 6 | L2739-2740 | The S9 fallback is narrowed to a refusal (design-doc L754; integration.md L215 option B) → implement the merged-report fallback, or mark it a Proposed reading | PLAUSIBLE |
+| V5-12 | minor | 7 | L3167-3169, L3187, L3190, L3214 | The no_formula stream-json stdout has no home inside the container → write it to a root-readable file there | PLAUSIBLE |
+| V5-13 | minor | 7 | L3262; L2858 | Private-bundle presence needs a `$EVALS_PRO_DATA` stat that the Phase 6 test forbids → name both allowed existence checks | PLAUSIBLE |
+| V5-14 | minor | 7 | L3238-3262 | Side cycles are not excluded from trends (api.md L72-73) → read only `cycle_kind == "main"` | CONFIRMED |
+| V5-15 | minor | 7 | L3143 | `next_rows` drops the held-quality condition (scale.md L209) and the planted arm → add both | PLAUSIBLE |
+| V5-16 | minor | 6-7 | L2702 against L3031 | Phase 6 renders a label that Phase 7 treats as superseded → one reading in both phases | CONFIRMED |
+| V5-17 | minor | 6 | L2589, L2621, L2914 | Projection is specified only as a console format → add `plan.project(...)` and a unit test | PLAUSIBLE |
+| V5-18 | minor | 7 | L3370-3372 | AC 6 cannot tell a parser from a two-regex grep → add positive and negative fixtures | PLAUSIBLE |
+| V5-19 | minor | 6 | L2833 | The shim's exit-1 → 2 mapping also catches a harness crash → probe the daemon first, or catch all exceptions and exit 3 | PLAUSIBLE |
+| V6-2 | minor | 8 | L3880-3892 | AC 11 passes on a `held_out_missing` rejection → reject that condition; require non-empty item lists | CONFIRMED (reproduced) |
+| V6-3 | minor | 9 | L4252-4253 | AC 12 accepts `unpiloted` on tuning items → allow it only for sealed or held-out items | CONFIRMED (reproduced) |
+| V6-4 | minor | 9 | L4107-4110 | Two different clearing rules for the refusal hook (design-doc L1059) → state one rule; add clear and do-not-clear tests | CONFIRMED (`underpowered` status at L4099) |
+| V6-5 | minor | 8 | L3806-3810, L3876-3878 | S10 passes without a formula candidate, and AC 10 may read a stale record → require a formula controller; check `ended_at` | CONFIRMED (by text) |
+| V6-6 | minor | 8 | L3769-3780, L3858-3860 | AC 7's merge grep misses a GraphQL `mergePullRequest`, and the endpoint allow-list is untested and its scope unclear → extend the pattern; add an allow-list test; scope it to delivery | CONFIRMED (grep bypass); the scope part is PLAUSIBLE |
+| V6-7 | minor | 9 | L4166-4169, L4122 | Refresh runs "at run start", so a resumed cycle mines again and re-creates `refresh.json` → run it once, at cycle open | CONFIRMED (by text) |
+| V6-8 | minor | 8 | L3775-3781 against L3131-3133, L3143, L3211 | Run 2's rows are unstated against `next_rows` and the per-row prediction rule → state the row set; write a `[[row]]` for each row | CONFIRMED (by text) |
+| V6-9 | minor | 9 | L4266, L4022-4045, L4140-4141 | The design-v7 governance-read contingency has no build path → build the `design` profile and route it, or drop design-v7 from increment 4 | PLAUSIBLE |
+| V6-10 | minor | 9 | L4228-4250 | AC-INC-4(vi) "own leaderboard" has no end-to-end AC and no cycle path for the later kinds → add both | PLAUSIBLE |
+| V1-8 | nit | 1 | L172 | A row label (gap 36) — see Errors Found | CONFIRMED |
+| V1-13 | nit | 1 | L340, L574 | AC 8 over-claims day-one coverage, and `pending` has no expiry → reword; once the pin exists, a missing list exits 2 | CONFIRMED |
+| V2-14 | nit | 2 | L717 | 16 profiles, not 17 | CONFIRMED |
+| V2-15 | nit | 2 | L755 | Count cite → phase-1.md L124 | CONFIRMED |
+| V2-16 | nit | 2 | L983-984 | The sixth allowed key is uncited → cite design-doc L826 | CONFIRMED |
+| V2-17 | nit | 2 | L903 | The enum depends on Phase 3's `hold-constant.json` → Phase 3 adds those members, with a version bump | CONFIRMED |
+| V3-21 | nit | 3 | several | Citation slips — see Errors Found | CONFIRMED |
+| V3-22 | nit | 3 | L1386, L1444, L2950 | Rotated step logs `*.jsonl.1` are outside the mirror and `collect` globs → use `steps/*.jsonl*` | PLAUSIBLE |
+| V4-4.1 | nit | 4 | L2144 | A nonexistent rename — see Errors Found | CONFIRMED |
+| V4-4.3 | nit | 4 | L2122 | Verdict half of the claim is uncited — see Errors Found | CONFIRMED |
+| V4-4.6 | nit | 4 | L1717, L1910-1911, L1920 | `cpu_count` is listed but absent from the sketch, and `host_arch` is an id in Phase 3 but an enum in Phase 4 → one definition | CONFIRMED |
+| V4-5.5 | nit | 5 | L2495 | Wrong key cited — see Errors Found | CONFIRMED |
+| V4-5.6 | nit | 5 | L2294-2296 | Overstates design-doc L547 — see Errors Found | CONFIRMED |
+| V4-5.7 | nit | 5 | L2155-2157 | Prerequisites omit operator answer 4 (design-doc L987) | CONFIRMED |
+| V4-5.8 | nit | 5 | L2466-2468 | AC 12 is stricter than AC-3.8 without saying so → label it, or drop the clause | CONFIRMED |
+| V5-20 | nit | 7 | L3243 | Missing escape sequences in the embedded JSON | CONFIRMED |
+| V5-21 | nit | 6-7 | L2798, L2851, L3211 | Citation slips — see Errors Found | CONFIRMED |
+| V5-22 | nit | 6 | L2859, L2897-2900 | `test_claim_limit_exact_mcnemar` is gated by no AC → add it | CONFIRMED |
+| V5-24 | nit | 7 | L3175-3176 | `template_digest` takes no configuration argument → add `cfg`, or define the template | CONFIRMED |
+| V5-25 | nit | 6 | L2648 | Reconcile of `sealed`/`destroyed` assumes no grade exists → check for grades first | PLAUSIBLE |
+| V6-11 | nit | 8-9 | several | Citation slips — see Errors Found | CONFIRMED |
+| V6-12 | nit | 8-9 | Phase 8 AC 6, Phase 9 AC 6 | Two ACs count a test that already passes before the phase → name the extension as a test of its own | CONFIRMED |
+| V6-13 | nit | 8-9 | L3881-3886, L4243-4253 | Container-tier ACs need a host `gh` and `jq` that the blockers don't name → list them, or run them in the control image | PLAUSIBLE |
