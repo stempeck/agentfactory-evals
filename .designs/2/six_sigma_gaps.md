@@ -572,8 +572,8 @@ paired on the same tasks. Disagreement is defined as a reversal of the sign of t
 time difference larger than the noise floor measured on those tasks, not any difference in order.
 The dashboard's "unproven" label (AC-3.9) is lifted only by a result that could have failed.
 **Feasibility**: Partially feasible
-**Feasibility rationale**: Definable and runnable. Full-size tasks ran 89 to 126 minutes at
-`xhigh` (C-WE-E2), so "a few" pairs cannot give the check much power; the source's "Not known"
+**Feasibility rationale**: Definable and runnable. Full-size tasks run far longer than small ones
+(C-WE-E2 gives the measured range), so "a few" pairs cannot give the check much power; the source's "Not known"
 list already carries this as open.
 
 ### Gap 26: The live stage cannot be executed by this project
