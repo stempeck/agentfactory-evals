@@ -1,0 +1,8 @@
+# Held back from the public repository pending an operator decision (design-doc.md, operator
+# question 13). Each of these reproduces the git-ignored requirements file nearly whole.
+# They exist on the machine that ran the design and are read from there by later agents.
+source.md
+verification.md
+audit.md
+synthesis-checklist.md
+design-doc.full.md
