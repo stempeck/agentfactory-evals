@@ -3079,7 +3079,7 @@ Blockers gating container-tier ACs: B1, B2
 - It does not ask for tests, which is OQ5's reading (L723). It does not mention `gh`, pull requests or agentfactory.
 - Its digest is fixed before the first run (gap 15, DD L835). Any edit to the text changes `template_digest` and therefore the config id.
 
-**File 5: `src/evals/configs.py`** (modify — created by Phase 2, extended by Phase 5)
+**File 5: `src/evals/configs.py`** (modify — created by Phase 2, extended by Phase 5). This file also covers its one call-site change, in `src/evals/item_ops.py` (Phase 5 File 2): `pilot` calls the four-argument `admit` with `cycle=None` (see "Pilot path" below).
 - **`admit`**: extend it to the full rule set. Signature, with the cycle under admission added because the prediction and item-date checks are per cycle:
 ```python
 def admit(config: Config, baseline: Config, records: Records, cycle: CycleManifest | None) -> list[Refusal]
@@ -3093,7 +3093,7 @@ def admit(config: Config, baseline: Config, records: Records, cycle: CycleManife
 #                   higher-tier-without-decision
 ```
 - This signature replaces Phase 2's keyword form `admit(cfg, *, baseline, registry, predictions_path, prediction_hash)`. The registry, the prediction path and its hash now come from `records` and `cycle` (Phase 2's `CycleManifest` with Phase 6's `prediction_path` and `prediction_sha256`), and every Phase 2, 3 and 5 refusal keeps its code and its test.
-- **Pilot path.** `cycle=None` replaces Phase 5's `predictions_path=None, prediction_hash=None` (phase-5 File 3, `item_ops.pilot`), and only `item_ops.pilot` passes it. It skips the prediction clause (`prediction-missing`, `prediction-hash-mismatch` and the per-row match below) and the per-cycle date rule. Every profile, factor and tier check still runs. The pilot's two configurations, baseline and cheapest, differ only in effort, so `models_of(config) == models_of(baseline)` and the date rule would not apply anyway. `item_ops.pilot` is changed to the four-argument call in this phase, and Phase 5's pilot tests keep passing unchanged.
+- **Pilot path.** `cycle=None` replaces Phase 5's `predictions_path=None, prediction_hash=None` (Phase 5 File 2, `item_ops.pilot`), and only `item_ops.pilot` passes it. It skips the prediction clause (`prediction-missing`, `prediction-hash-mismatch` and the per-row match below) and the per-cycle date rule. Every profile, factor and tier check still runs. The pilot's two configurations, baseline and cheapest, differ only in effort, so `models_of(config) == models_of(baseline)` and the date rule would not apply anyway. `item_ops.pilot` is changed to the four-argument call in this phase, and Phase 5's pilot tests keep passing unchanged.
 - **`factors(config, baseline) -> list[str]`**, which diffs resolved maps by key and never by name:
   - Compare every allow-listed key. An absent key differs from a present one (phase-8.md #33). Any context-key difference gives Phase 2's `context-keys-differ`.
   - Changed keys map to factors through File 1, so SUBAGENT_MODEL plus FORCE count as one factor.
