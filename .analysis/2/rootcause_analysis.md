@@ -1190,3 +1190,23 @@ text. Three residues stay at Instruction level. For each, this is what code-leve
 - IMPLREADME cites the default-branch push at formula line 318. It is at line 315 (#8).
 - The existing `.gitignore` pattern `pro-data/` does not match a symlink named `pro-data`. Step 2 replaces
   it with `/pro-data` (#19).
+
+### Requirements Coverage
+
+This table maps IMPLREADME's "Delivery in increments" criteria to the steps that meet them and the
+verification steps that show it.
+
+| Increment: done when | Steps | Shown by |
+|---|---|---|
+| 1: a fresh checkout runs one cycle with nobody present | 1–9, 11 | Verification 1, 3, 4, 6 |
+| 1: a cycle stopped part-way resumes without repeating a trial | 6, 7 | Verification 7 |
+| 1: every item is well-formed (3.3–3.5) and traced to its source case | 10, 11 | Verification 5 |
+| 1: `/perfeval-agent` produces a Verdict from the stored results alone | 13 | Verification 8 |
+| 2: one cycle scores the baseline and at least two other configurations, and the leaderboard shows them | 5 (profiles), 10 (C2, C3), 12, 15 | `afe decide` output and `dashboard.html` for an Increment 2 cycle |
+| 3: two consecutive unattended cycles, where the first produces a candidate and the second promotes or rejects it by 7.4 and records why | 13, 14 | The lineage record shows the candidate, the 7.4 result and the reason |
+| 4: each added agent kind has an item set that meets 3.3–3.5 and appears on the leaderboard | Not covered | See below |
+
+**Increment 4 is outside this solution.** The structure carries over: items, caps and admission are
+keyed by (agent, item) (step 11), and full-size validation is defined in step 14. But no concern
+investigated mechanical graders for reviewing, root-cause or design agents, and IMPLREADME scopes the
+first increment to `fable-implement`. Before Increment 4, those graders need their own analysis.
