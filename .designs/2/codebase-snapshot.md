@@ -76,9 +76,15 @@ something the requirements state from memory. The section holding the evidence i
 14. **`af sling` launches the agent in a tmux session**, and a formula instance ends with an
     `instance_end` record written by `af done`. No `instance_end` record exists in this factory yet,
     so its fields were not observed. [4, 6a, 6h]
-15. **Fast mode on a subscription is paid from usage credits, not the subscription limit**, can be
-    forced off per session with `CLAUDE_CODE_DISABLE_FAST_MODE=1`, and is visible afterwards only
-    through the OpenTelemetry `speed` attribute. [8b]
+15. **Fast mode on a subscription is paid from usage credits, not the subscription limit**, and can
+    be forced off per session with `CLAUDE_CODE_DISABLE_FAST_MODE=1`. Request speed is visible in
+    three places with two vocabularies: the OpenTelemetry `speed` attribute (`fast` or `normal`,
+    documented); a `speed` key in each request's usage object in the session transcript (value
+    `standard` in a transcript captured from Claude Code 2.1.221, at
+    `$A/internal/statusline/testdata/transcript/recorded-real/main_excerpt.jsonl`); and a
+    `fast_mode` boolean in the statusline payload. The transcript field is not confirmed for the
+    2.1.322 installed here. (Corrected 2026-11-29: an earlier version said OpenTelemetry was the
+    only place; Fidelity Verifier A, row 55.) [8b; `verification-elevation-gaps.md`]
 16. **How Claude Code signals the usage limit to an unattended run is not documented** (no exit
     code or structured field). AC-2.3 depends on detecting it. [8b]
 17. **A subscription token is outranked by any API key.** `CLAUDE_CODE_OAUTH_TOKEN` is the
