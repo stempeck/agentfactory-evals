@@ -9,7 +9,7 @@
 |------|---------|--------|---------|-----------|
 | Analyst | rootcause-all (bead af-d8578c20) | Analysis Complete; released (af down) | 2026-11-29T01:37:37Z | 2026-11-29T02:31:27Z |
 | Designer | design-v7 (bead af-8107d734) | Design Complete; released (af down) | 2026-11-29T01:37:37Z | 2026-11-29T03:10:55Z |
-| Impl | design-plan-impl | Dispatched | 2026-11-29T03:27:09Z | - |
+| Impl | design-plan-impl | Completed | 2026-11-29T03:27:09Z | 2026-11-29T05:56:23Z |
 
 ## Cross-Review Progress
 | Round | Exchange | Status | Timestamp |
@@ -22,4 +22,4 @@
 |-------|--------|-----------|
 | PR opened | Complete — https://github.com/stempeck/agentfactory-evals/pull/3 (PR 3 reused, title/body updated) | 2026-11-29T03:25Z |
 | implementation-plan agent dispatched | Dispatched | 2026-11-29T03:27:09Z |
-| implementation_plan_outline.md created | Pending | - |
+| implementation_plan_outline.md created | Complete | 2026-11-29T05:56:23Z |
