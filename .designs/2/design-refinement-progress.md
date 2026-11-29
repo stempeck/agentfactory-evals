@@ -7,8 +7,8 @@
 ## Agents
 | Role | Agent | Status | Started | Completed |
 |------|---------|--------|---------|-----------|
-| Analyst | rootcause-all (bead af-d8578c20) | Dispatched | 2026-11-29T01:37:37Z | - |
-| Designer | design-v7 (bead af-8107d734) | Dispatched | 2026-11-29T01:37:37Z | - |
+| Analyst | rootcause-all (bead af-d8578c20) | Analysis Complete | 2026-11-29T01:37:37Z | 2026-11-29T02:31:27Z |
+| Designer | design-v7 (bead af-8107d734) | Design Complete | 2026-11-29T01:37:37Z | 2026-11-29T03:10:55Z |
 | Impl | Pending | Not dispatched | - | - |
 
 ## Cross-Review Progress
