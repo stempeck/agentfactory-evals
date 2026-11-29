@@ -203,11 +203,11 @@ Scope moves that land here: **M17** (settings registry names, File 4). **M4** (a
 - **NP5** owns `item`. **NP6** owns `run` beyond preflight, the STOP line, runtime exit-code mapping 125-127 and the signal path (A-16, A-17), and also `plan`/`status` (M14) and `report`/`perfeval`. **NP8** owns `restore` and the delivery body scan.
 - `doctor --deep` spikes belong to NP2/NP3.
 
-**Interpreter bootstrap (applies to Files 1, 10 and 12).** `python3 -I` implies `-E` and ignores `PYTHONPATH`. Verified here: exporting `PYTHONPATH` as `src` and running `python3 -I -S -m pkg` fails with "No module named pkg". Never combine a `PYTHONPATH` prefix with `python3 -I` anywhere. Every host and container invocation uses:
+**Interpreter bootstrap (applies to Files 1, 10 and 12).** `python3 -I` implies `-E` and ignores `PYTHONPATH`. Verified here: exporting `PYTHONPATH` as `src` and running `python3 -I -S -m pkg` fails with "No module named pkg". Never combine a `PYTHONPATH` prefix with `python3 -I` anywhere. `-E` also ignores `PYTHONDONTWRITEBYTECODE` and `PYTHONHASHSEED`. Verified here (GATE 0): with `PYTHONDONTWRITEBYTECODE=1` exported, `python3 -I -S` still reports `sys.flags.dont_write_bytecode == 0` and writes `src/evals/__pycache__/*.pyc`. So `-B` is what keeps bytecode out of the checkout. Every host and container invocation uses:
 ```sh
-python3 -I -S -c 'import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("evals", run_name="__main__", alter_sys=True)' "$ROOT/src" "$@"
+python3 -B -I -S -c 'import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); runpy.run_module("evals", run_name="__main__", alter_sys=True)' "$ROOT/src" "$@"
 ```
-`-I -S` means no site packages, so pytest is unimportable (phase-1.md G7). `alter_sys=True` keeps `sys.argv[1:]`. Exit codes propagate (64 verified). Direct calls in ACs use the same `-c` form with `sys.path.insert(0, "src")` from the checkout root.
+`-I -S` means no site packages, so pytest is unimportable (phase-1.md G7). `alter_sys=True` keeps `sys.argv[1:]`. Exit codes propagate (64 verified). Direct calls in ACs use the same `python3 -B -I -S -c` form with `sys.path.insert(0, "src")` from the checkout root.
 
 **File 1: `evals`** (new, mode 0755, POSIX `sh`, first line `#!/bin/sh`)
 - **new file**: the whole host side. It never invokes `af` (api.md L112-113). It resolves the root with `ROOT=$(cd "$(dirname "$0")" && pwd -P)`, never `readlink -f` (G18). `RT=${EVALS_RUNTIME:-docker}`. Proposed reading (for human outline review): `EVALS_RUNTIME`, when set, names the CLI, and the default is `docker` (api.md L110 is ambiguous).
@@ -217,10 +217,10 @@ python3 -I -S -c 'import sys, runpy; sys.path.insert(0, sys.argv.pop(1)); runpy.
   3. With no runtime, only `test`, `check-private` and `hooks` fall back to the host lane, and only when `python3` is 3.11 or newer (`python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'`). This is the macOS CI lane (phase-1.md D15, deployment.md A-20/P1).
   4. Every other command prints the doctor line and exits 2. The line is `runtime: not found. Install Docker, or set EVALS_RUNTIME.` (ux.md L25), or `runtime: <cli> is installed but its daemon is not reachable. Start it, or check DOCKER_HOST.`.
   5. If the shim tier lacks a usable host python, the shim prints `shim: skipped <n> (host python3 >= 3.11 not found)` and `tier=shim ran=0 failed=0 skipped=<n>`, then exits 0. `<n>` is the count of `def test_` lines in `tests/shim/test_*.py`.
-- **Host lane**: `EVALS_LANE=host` plus the host facts below, then `exec python3 -I -S -c '<bootstrap>' "$ROOT/src" "$@"`. Under `-I` the package must not depend on any `PYTHON*` env var.
+- **Host lane**: `EVALS_LANE=host` plus the host facts below, then `exec python3 -B -I -S -c '<bootstrap>' "$ROOT/src" "$@"`. Under `-I` the package must not depend on any `PYTHON*` env var.
 - **Container lane**: build the image only when the inputs change. `key=$(cksum < "$ROOT/docker/control.Dockerfile" | awk '{print $1"-"$2}')` (POSIX `cksum`, not `sha256sum`/`shasum`, G18). The shim compares the key with the label `evals.inputs` from `"$RT" image inspect`. On a mismatch it runs `"$RT" build -q --label evals.inputs=$key -t evals-control:local -f docker/control.Dockerfile docker/`, and a failed build exits 2. Then it runs `exec "$RT" run …` (exec, so the CLI proxies signals). Positional parameters are built by prepending with `set --`, since POSIX sh has no arrays:
 ```sh
-set -- evals-control:local python3 -I -S -c "$BOOT" "$ROOT/src" "$@"
+set -- evals-control:local python3 -B -I -S -c "$BOOT" "$ROOT/src" "$@"
 [ -t 0 ] && [ -t 1 ] && set -- -t "$@"                      # -t only with a TTY (A-16)
 [ -n "$common" ] && set -- -v "$common:$common" "$@"         # worktree git-common-dir, same absolute path (G1/P8)
 [ -n "$gid" ] && set -- --group-add "$gid" "$@"              # socket group, gid=$(ls -lnL "$sock" | awk '{print $4}') (P6)
@@ -242,7 +242,8 @@ exec "$RT" "$@"
   - `common` comes from parsing `$ROOT/.git` (`gitdir:` line) and then `<gitdir>/commondir` in sh. It is empty for a plain clone.
   - `sock` is `${DOCKER_HOST#unix://}` when `DOCKER_HOST` is `unix://…`, else `/var/run/docker.sock`. A `tcp://` value exits 2 with a doctor line.
   - `wd` is `$(pwd -P)` when it is under `$ROOT`, else `$ROOT`. Hooks run at the worktree top, so a relative `GIT_INDEX_FILE` still resolves.
-- **Pro-data mount**: the whole `EVALS_PRO_DATA` mount is read-only in this phase. The phase that first writes the two subtrees (C-SEED-8, design-doc L585) adds their read-write sub-mounts. The shim is the second reader of `EVALS_PRO_DATA` (phase-1.md D20); the one-reader test scans `src/evals/` only.
+  - **Raw store**: the default `EVALS_RAW_DIR` (`<checkout>/var/raw`) is inside the checkout mount. When the setting names a path outside `$ROOT`, the shim runs `mkdir -p` on it and mounts it read-write at the same absolute path, as it does the git-common-dir. The forwarded value then needs no rewrite, and Phases 3 and 4 find the raw store at the path the setting names.
+- **Pro-data mount**: the whole `EVALS_PRO_DATA` mount is read-only in this phase. The phase that first writes each of the two subtrees (C-SEED-8, design-doc L585) adds its read-write sub-mount. Phase 3 adds the `raw/` sub-mount for private bundles (its File 23). The private-items subtree's sub-mount belongs to the phase that first writes private items. The shim is the second reader of `EVALS_PRO_DATA` (phase-1.md D20); the one-reader test scans `src/evals/` only.
 
 **File 2: `docker/control.Dockerfile`** (new)
 - **new file**: `FROM ubuntu:24.04` (tag for now; NP2 moves image identity to the digest, Op 8 NP2/P14). It installs `python3` (3.12 from the distro, `$A/Dockerfile:33-41`), `git` and `ca-certificates` (for `urllib` to api.github.com), then cleans the apt lists, and sets `ENV PYTHONDONTWRITEBYTECODE=1`.
@@ -275,10 +276,10 @@ def privacy_key_path(s: Settings) -> Path   # EVALS_PRIVACY_KEY_FILE, else <git-
 def fingerprint_path(s: Settings) -> Path   # <git-common-dir>/evals/pro-data.fp
 ```
 - **Registry contents**:
-  - Env-only settings: `EVALS_PRO_DATA`, `EVALS_RUNTIME` (`docker`), `EVALS_RAW_DIR` (`<checkout>/var/raw`), and the secret files `EVALS_CLAUDE_TOKEN_FILE`, `EVALS_PRIVACY_KEY_FILE`, `EVALS_DELIVERY_TOKEN_FILE` and `EVALS_GITHUB_READ_TOKEN_FILE`. The last one is new; proposed reading for B5/D19: a read-only credential used only by `github.read_ruleset`.
+  - Env-only settings: `EVALS_PRO_DATA`, `EVALS_RUNTIME` (`docker`), `EVALS_RAW_DIR` (`<checkout>/var/raw`), and the secret files `EVALS_CLAUDE_TOKEN_FILE`, `EVALS_PRIVACY_KEY_FILE`, `EVALS_DELIVERY_TOKEN_FILE` and `EVALS_GITHUB_READ_TOKEN_FILE`. The last one is new; proposed reading for B5/D19: a read-only GitHub credential that is read in the control container only. Its readers are `github.read_ruleset` (this phase) and Phase 9's refresh miner through `github.py`. It is never passed into a trial factory (design-doc L547).
   - Shim-provided facts: `EVALS_LANE`, `EVALS_HOST_OS`, `EVALS_HOST_ARCH`, `EVALS_HOST_NCPU`, `EVALS_HOST_MEM_BYTES`, `EVALS_HOST_UID`.
   - CI facts: `GITHUB_ACTIONS`, `GITHUB_EVENT_NAME`, `GITHUB_EVENT_PATH`.
-  - TOML keys with values: `repeats`=3, `speed_gain_min`=0.25, `lanes`=1, `formula_changes_per_agent`=1, `max_attempts_per_slot`=3.
+  - TOML keys with a registry `default` (the same values are written to `evals.toml`, File 5): `repeats`=3, `speed_gain_min`=0.25, `lanes`=1, `formula_changes_per_agent`=1, `max_attempts_per_slot`=3.
   - TOML keys registered with `default=None`; the phase that first reads each sets its value (M17, design-doc L494): `busy_silence_s`, `infra_block_minutes`, `pair_gap_max_s`, `anchor_loss_max`, `c2_pass_threshold`, `suite_green_runs`, `cap_margin`, `cap_floor_s`, `suite_s_limit`, `hard_ceiling_factor`, `stall_s`, `limit_breaker`, `gap_bound_s`, `full_size_every`, `refresh_every`.
   - **Dropped** (M17): `baseline_rerun_every`, `EVALS_SANDBOX_OWNER`, `EVALS_SANDBOX_TOKEN_FILE`.
 - **Refusals**: an unknown key in either TOML file, or an unparsable value, exits 2 with a refusal.
@@ -375,7 +376,7 @@ def read_ruleset(slug: str, token: str | None, expected: dict, fetch: Fetch = ur
 - **Parser**: `class Parser(argparse.ArgumentParser)` overrides `error()` to print the usage and `raise SystemExit(64)` (G6). `add_subparsers` inherits the class, and `prog="./evals"`.
 - **Subcommands**: those of design-doc L514-525, plus `hooks install|status` (D18). No arguments means `run`.
 - **`run` flags**: `--agent`/`--config`/`--item` (repeatable), `--max-spend USD` (float), `--max-wall DURATION` (`<n>s|m|h`), `--repeats N` (default 3), `--lanes N` (default 1), `--cycle`, `--no-improve`, `--dry-deliver`. `--max-spend` and `--max-wall` default to `None`; they are flags, not settings (AC-2.5 iv).
-- **`run` in this phase**: it parses the flags (bad value: 64), then runs `doctor.static_checks`. It never reads stdin.
+- **`run` in this phase**: it parses the flags (bad value: 64), then runs `doctor.static_checks`. It never reads stdin. A missing or differing hook is a failed `hooks` check, so a cycle never starts without the hooks (Risk Registry, design-doc L755).
   - It prints one three-line refusal per failed check and exits 2. For the ruleset that is:
     - `refused: branch ruleset on main is missing`
     - `rule:    C-SEED-5 (a cycle starts only while main requires check-private)`
@@ -404,7 +405,7 @@ def run_tier(tier: str, patterns: list[str], s: Settings) -> tuple[int, int, int
 # after each tier, stdout:  tier=<t> ran=<n> failed=<n> skipped=<n>   (last line = last tier); exit 0 iff every failed == 0
 ```
 - **Skip reasons** are exactly `no container runtime`, `EVALS_PRO_DATA is unset` and `host-only tier; run ./evals test --tier shim`.
-- **Test environment**: before discovery the runner sets `TMPDIR=<checkout>/var/tmp/test-<pid>` and removes it afterwards, so the suite writes only inside the checkout. It also exports `PYTHONDONTWRITEBYTECODE=1`.
+- **Test environment**: before discovery the runner sets `TMPDIR=<checkout>/var/tmp/test-<pid>` and removes it afterwards, so the suite writes only inside the checkout. It also exports `PYTHONDONTWRITEBYTECODE=1` for child interpreters started without `-I`. A child started with `-I` ignores that variable, so tests start Python children as `python3 -B -I -S`.
 
 **File 11: `.githooks/pre-commit`, `.githooks/commit-msg`, `.githooks/pre-push`** (new, mode 0755, `#!/bin/sh`)
 - `pre-commit`: `top=$(git rev-parse --show-toplevel)`. If `$top/evals` is absent (an older branch), it prints a note to stderr and exits 0. Otherwise it runs `exec "$top/evals" check-private --staged`.
@@ -446,7 +447,7 @@ jobs:
         run: umask 077; printf '%s' "$KEY" > "$RUNNER_TEMP/privacy.key"
       - name: check-private
         env: { EVALS_PRIVACY_KEY_FILE: "${{ runner.temp }}/privacy.key" }
-        run: python3 -I -S -c 'import sys, runpy; sys.path.insert(0, "src"); runpy.run_module("evals", run_name="__main__", alter_sys=True)' check-private --ci
+        run: python3 -B -I -S -c 'import sys, runpy; sys.path.insert(0, "src"); runpy.run_module("evals", run_name="__main__", alter_sys=True)' check-private --ci
   tiers:
     name: tiers (${{ matrix.os }})
     strategy: { fail-fast: false, matrix: { os: [ubuntu-latest, macos-latest] } }
@@ -479,16 +480,16 @@ jobs:
 
 **File 15: `tests/`** (new; `tests/__init__.py` and `tests/<tier>/__init__.py` for discovery)
 - `tests/unit/gitenv.py`: the hermetic env for every git subprocess (G5). It drops `GIT_CONFIG_COUNT`, `GIT_CONFIG_KEY_*`, `GIT_CONFIG_VALUE_*`, `GIT_CONFIG_PARAMETERS`, `AF_COAUTHOR_*`, `GIT_INDEX_FILE`, `GIT_DIR` and `GIT_WORK_TREE`. It sets `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_CONFIG_NOSYSTEM=1`, explicit author and committer, and `EVALS_RUNTIME=evals-no-such-runtime`, so a shim called from a test never starts a container on a runtime host. `af_env(dir)` reproduces the af session for the af-path tests.
-- `tests/shim/test_shim.py`: `test_no_runtime_prints_doctor_line_and_exits_2`, `test_daemon_unreachable_is_distinguished`, `test_host_python_lane_without_runtime`, `test_exec_argv_mounts_checkout_and_git_common_dir_at_same_path`, `test_secret_files_mounted_read_only_and_rewritten`, `test_pro_data_mounted_read_only_at_fixed_path`, `test_socket_from_docker_host_and_group_add`, `test_host_facts_passed`, `test_tty_flag_only_with_tty`, `test_image_rebuilt_only_when_inputs_change`, `test_tripwire_af_never_invoked_on_host` (stub runtime; tripwire `af` first on `PATH`; the real-runtime variant is NP2's), `test_parses_under_dash_and_bash_posix` (always `sh -n`; dash and `bash --posix` as subTests when present, never a skip). These use a stub runtime directory on `PATH` that logs argv.
-- `tests/unit/test_cli.py`: `test_usage_errors_exit_64`, `test_cli_selectors_and_caps`, `test_no_cap_by_default`, `test_run_with_stdin_closed`, `test_unbuilt_subcommands_refuse_with_owner_phase`, `test_test_runner_summary_line`, `test_runner_has_no_site_packages` (asserts `sys.flags.no_site == 1` and that pytest cannot be imported).
+- `tests/shim/test_shim.py`: `test_no_runtime_prints_doctor_line_and_exits_2`, `test_daemon_unreachable_is_distinguished`, `test_host_python_lane_without_runtime`, `test_exec_argv_mounts_checkout_and_git_common_dir_at_same_path`, `test_secret_files_mounted_read_only_and_rewritten`, `test_pro_data_mounted_read_only_at_fixed_path`, `test_socket_from_docker_host_and_group_add`, `test_host_facts_passed`, `test_tty_flag_only_with_tty`, `test_image_rebuilt_only_when_inputs_change`, `test_raw_dir_outside_checkout_mounted_at_same_path`, `test_tripwire_af_never_invoked_on_host` (stub runtime; tripwire `af` first on `PATH`; the real-runtime variant is NP2's), `test_parses_under_dash_and_bash_posix` (always `sh -n`; dash and `bash --posix` as subTests when present, never a skip). These use a stub runtime directory on `PATH` that logs argv. They set `EVALS_RUNTIME` to the stub's name themselves. The guard value `evals-no-such-runtime` from `gitenv.py` would send the shim down the no-runtime path, so only the no-runtime tests use it.
+- `tests/unit/test_cli.py`: `test_usage_errors_exit_64`, `test_cli_selectors_and_caps`, `test_no_cap_by_default`, `test_run_with_stdin_closed`, `test_unbuilt_subcommands_refuse_with_owner_phase`, `test_test_runner_summary_line`, `test_runner_has_no_site_packages` (asserts `sys.flags.no_site == 1`, `sys.flags.dont_write_bytecode == 1` and that pytest cannot be imported).
 - `tests/unit/test_settings.py`: `test_registry_has_m17_names`, `test_dropped_settings_absent`, `test_settings_precedence_env_local_tracked`, `test_unknown_toml_key_refused`, `test_secret_file_settings_are_env_only`, `test_pro_data_read_in_one_function`, `test_no_default_pro_data_beside_checkout`.
 - `tests/unit/test_privacy.py`: `test_check_private_fails_on_planted_marker`, `test_canary_pattern_refused`, `test_keyed_digest_matches_without_literal_in_marker_file`, `test_author_fields_keyed_only`, `test_fingerprint_catches_copied_line_from_standin`, `test_results_files_are_add_only`, `test_no_agentfactory_source_tracked`, `test_empty_file_is_not_flagged`, `test_factory_configs_allow_listed`, `test_missing_key_fails_closed`, `test_ci_event_range_resolution`, `test_ci_range_scan_fails_on_canary_commit`, `test_body_file_scanned`, `test_hits_never_echo_matched_text`, `test_baseline_tree_passes`, `test_digest_mode_prints_only_digests`.
   - `test_results_files_are_add_only` has subTests for M, D, rename, type change, modify-then-revert and merge.
   - `test_baseline_tree_passes` scans the real tracked tree with a random key.
-- `tests/unit/test_hooks.py`: `test_precommit_refuses_planted_marker_under_af_hookspath`, `test_precommit_refuses_line_copied_from_pro_data_standin`, `test_commit_msg_refuses_marker`, `test_prepush_refuses_marker_in_range`, `test_hooks_install_targets_git_common_dir`, `test_hooks_install_refuses_foreign_hook`. These use temp repos under `TMPDIR`, with `evals`, `src/` and `private-markers.txt` copied in.
-- `tests/unit/test_doctor.py`: `test_run_refuses_without_ruleset` (asserts the exact three lines above and exit 2), `test_run_refuses_not_built_when_preflight_passes`, `test_doctor_lines_in_setup_order`, `test_hooks_check_ignores_session_hookspath`.
+- `tests/unit/test_hooks.py`: `test_precommit_refuses_planted_marker_under_af_hookspath`, `test_precommit_refuses_line_copied_from_pro_data_standin`, `test_commit_msg_refuses_marker`, `test_prepush_refuses_marker_in_range`, `test_hooks_install_targets_git_common_dir`, `test_hooks_install_refuses_foreign_hook`. These use temp repos under `TMPDIR`, with `evals`, `src/` and `private-markers.txt` copied in. Each sets `EVALS_PRIVACY_KEY_FILE` to a random key under `TMPDIR` and unsets `EVALS_PRO_DATA`. A refusal test asserts the `hit:` line in git's stderr, not only a failed commit or push, so the fail-closed exit 2 of a missing key cannot pass it.
+- `tests/unit/test_doctor.py`: `test_run_refuses_without_ruleset` (asserts the exact three lines above and exit 2), `test_run_refuses_without_hooks` (no hook under `<git-common-dir>/hooks/`: a `refused:` line naming the hooks, then exit 2), `test_run_refuses_not_built_when_preflight_passes`, `test_doctor_lines_in_setup_order`, `test_hooks_check_ignores_session_hookspath`.
 - `tests/unit/test_github.py`: `test_ruleset_readback_requires_empty_bypass_actors`, `test_ruleset_readback_requires_check_private_context`, `test_ruleset_readback_refuses_hidden_bypass_actors`, `test_ruleset_readback_requires_active_enforcement`, `test_repo_slug_from_origin`.
-- `tests/unit/test_layout.py`: `test_module_layering` (an `ast` import scan against the layer table), `test_af_calls_only_in_runtime_exec` (zero allowed call sites until NP2 adds `runtime.exec`), `test_no_scheduler_installed`, `test_no_bytecode_tracked`, `test_ci_workflow_shape`.
+- `tests/unit/test_layout.py`: `test_module_layering` (an `ast` import scan against the layer table), `test_af_calls_only_in_runtime_exec` (zero allowed call sites until NP2 adds `runtime.exec`; Phase 2 moves this test to `tests/unit/test_runtime.py`, so one test carries the name at any time), `test_no_scheduler_installed`, `test_no_bytecode_tracked`, `test_ci_workflow_shape`.
 - `tests/container/test_control_image.py` (runs inside the control container): `test_control_image_has_python312_git_and_container_cli`, `test_git_works_on_worktree_checkout` (G1/P8), `test_written_files_owned_by_host_uid` (P7), `test_socket_reachable_as_host_uid` (P6), `test_host_facts_present` (P9).
 - `tests/seed/test_seed_fingerprint.py`: `test_fingerprint_builds_from_pro_data`. It asserts only counts, never content.
 - **Fixtures** (`tests/fixtures/`, all synthetic, no generator reads a seed file):
@@ -501,13 +502,13 @@ jobs:
 ### Acceptance Criteria
 ```bash
 # 1. Shim: POSIX sh, executable, no af invocation; shim tier green on the host lane; no runtime -> doctor line + exit 2 (L897, L908, AC-1.4, api.md L110-113)
-{ head -1 evals; test -x evals && sh -n evals && echo syntax-ok; grep -v '^[[:space:]]*#' evals | grep -cE '(^|[;&|[:space:](])af([[:space:]]|$)'; } | paste -sd' ' -
+{ head -1 evals; test -x evals && sh -n evals && echo syntax-ok; grep -v '^[[:space:]]*#' evals | awk '/(^|[;&|[:space:](])af([[:space:]]|$)/{n++} END{print n+0}'; } | paste -sd' ' -
 # Expected: #!/bin/sh syntax-ok 0
 ./evals test --tier shim 2>&1 | tail -1 | grep -cE '^tier=shim ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 1
-EVALS_RUNTIME=evals-no-such-runtime ./evals doctor 2>&1 | head -1
+{ EVALS_RUNTIME=evals-no-such-runtime ./evals doctor 2>&1 || true; } | head -1
 # Expected: runtime: not found. Install Docker, or set EVALS_RUNTIME.
-EVALS_RUNTIME=evals-no-such-runtime ./evals >/dev/null 2>&1; echo "rc=$?"
+rc=0; EVALS_RUNTIME=evals-no-such-runtime ./evals >/dev/null 2>&1 || rc=$?; echo "rc=$rc"
 # Expected: rc=2
 ```
 ```bash
@@ -524,20 +525,20 @@ env -u EVALS_PRO_DATA EVALS_RUNTIME=evals-no-such-runtime ./evals test --tier co
 ```
 ```bash
 # 4. Usage errors exit 64; selectors and caps parse; no cap by default; run never reads stdin (AC-2.5, AC-2.1, G6)
-r=""; for a in "--bogus" "run --repeats x" "run --max-spend" "run --lanes" "test --tier nope"; do python3 -I -S -c 'import sys, runpy; sys.path.insert(0, "src"); runpy.run_module("evals", run_name="__main__", alter_sys=True)' $a >/dev/null 2>&1 </dev/null; r="$r $?"; done; echo $r
+r=""; for a in "--bogus" "run --repeats x" "run --max-spend" "run --lanes" "test --tier nope"; do python3 -B -I -S -c 'import sys, runpy; sys.path.insert(0, "src"); runpy.run_module("evals", run_name="__main__", alter_sys=True)' $a >/dev/null 2>&1 </dev/null && r="$r 0" || r="$r $?"; done; echo $r
 # Expected: 64 64 64 64 64
 ./evals test --tier unit -k test_usage_errors_exit_64 -k test_cli_selectors_and_caps -k test_no_cap_by_default -k test_run_with_stdin_closed -k test_no_scheduler_installed 2>&1 | tail -1 | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 1
 ```
 ```bash
 # 5. Settings registry carries the M17/L494 names and drops the sandbox/baseline names; EVALS_PRO_DATA read in one place (L494, M17, C-SEED-6)
-python3 -I -S -c 'import sys; sys.path.insert(0, "src"); from evals import settings as s
+python3 -B -I -S -c 'import sys; sys.path.insert(0, "src"); from evals import settings as s
 need = {"c2_pass_threshold","suite_green_runs","cap_margin","cap_floor_s","suite_s_limit","limit_breaker","stall_s","gap_bound_s","busy_silence_s","anchor_loss_max","repeats","formula_changes_per_agent","full_size_every","refresh_every","infra_block_minutes","pair_gap_max_s","EVALS_PRO_DATA","EVALS_RUNTIME","EVALS_RAW_DIR","EVALS_CLAUDE_TOKEN_FILE","EVALS_PRIVACY_KEY_FILE","EVALS_DELIVERY_TOKEN_FILE","EVALS_GITHUB_READ_TOKEN_FILE"}
 names = set(s.REGISTRY) | {x.env for x in s.REGISTRY.values()}
 gone = {"baseline_rerun_every","EVALS_SANDBOX_OWNER","EVALS_SANDBOX_TOKEN_FILE"}
 print(len(need - names), len(gone & names), s.REGISTRY["repeats"].default, s.REGISTRY["lanes"].default)'
 # Expected: 0 0 3 1
-grep -rlF 'EVALS_PRO_DATA' src/evals
+grep -rlF --include='*.py' 'EVALS_PRO_DATA' src/evals
 # Expected: src/evals/settings.py
 ```
 ```bash
@@ -563,7 +564,7 @@ mkdir -p var/tmp && head -c 32 /dev/urandom > var/tmp/ac-privacy.key && env -u E
 ```
 ```bash
 # 9. run refuses without the ruleset (rule + fix printed, exit 2); doctor's read-back demands active enforcement, the check-private context and bypass_actors == [] (L910, C-SEED-5, D17, D19, G14)
-./evals test --tier unit -k test_run_refuses_without_ruleset -k test_run_refuses_not_built_when_preflight_passes -k test_ruleset_readback -k test_doctor_lines_in_setup_order -k test_hooks_check_ignores_session_hookspath 2>&1 | tail -1 | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
+./evals test --tier unit -k test_run_refuses_without_ruleset -k test_run_refuses_without_hooks -k test_run_refuses_not_built_when_preflight_passes -k test_ruleset_readback -k test_doctor_lines_in_setup_order -k test_hooks_check_ignores_session_hookspath 2>&1 | tail -1 | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 1
 python3 -I -S -c 'import json; r = json.load(open(".github/ruleset-main.json")); print(r["enforcement"], r["bypass_actors"], [c["context"] for x in r["rules"] if x["type"] == "required_status_checks" for c in x["parameters"]["required_status_checks"]], [x["parameters"]["required_approving_review_count"] for x in r["rules"] if x["type"] == "pull_request"])'
 # Expected: active [] ['check-private'] [0]
@@ -581,7 +582,7 @@ W=.github/workflows/ci.yml; grep -q 'fetch-depth: 0' $W && grep -q 'ubuntu-lates
 # 11. .gitignore additions after L40 (var/, evals.local.toml, bytecode, scratch) with L37/L40 intact; results/ stays tracked; the phase ships only phase-1 modules, so no later code rides ahead of the hooks (L897, L911, G16)
 git check-ignore var/raw/c1/t.tar.xz evals.local.toml src/evals/__pycache__/cli.cpython-312.pyc .jidoka-scratch/x | wc -l | tr -d ' '
 # Expected: 4
-git check-ignore -q results/c1/trials/t.json; echo "rc=$?"; sed -n '37p;40p' .gitignore | paste -sd' ' -
+rc=0; git check-ignore -q results/c1/trials/t.json || rc=$?; echo "rc=$rc"; sed -n '37p;40p' .gitignore | paste -sd' ' -
 # Expected: rc=1
 # Expected: pro-data/ IMPLREADME.md
 LC_ALL=C ls src/evals/*.py | sed 's#.*/##' | paste -sd' ' -
@@ -596,7 +597,9 @@ LC_ALL=C ls src/evals/*.py | sed 's#.*/##' | paste -sd' ' -
 ### Gotchas (from codebase investigation)
 
 **Interpreter and test environment**
-- **`-I` drops `PYTHONPATH`.** Verified in this worktree on 2026-11-29: with `PYTHONPATH` exported as `src`, `python3 -I -S -m <pkg>` still gives "No module named", because `-I` implies `-E`. The runpy bootstrap above works and propagates exit 64. Every phase must write direct calls as `python3 -I -S -c 'import sys; sys.path.insert(0, "src"); …'`.
+- **`-I` drops `PYTHONPATH`.** Verified in this worktree on 2026-11-29: with `PYTHONPATH` exported as `src`, `python3 -I -S -m <pkg>` still gives "No module named", because `-I` implies `-E`. The runpy bootstrap above works and propagates exit 64. Every phase must write direct calls as `python3 -B -I -S -c 'import sys; sys.path.insert(0, "src"); …'`.
+- **`-I` also drops `PYTHONDONTWRITEBYTECODE` and `PYTHONHASHSEED`.** Verified here (GATE 0): with the first exported, `python3 -I -S` writes `src/evals/__pycache__/*.pyc`. GNU `grep -rlF` then lists the `.pyc` beside the `.py`, which is why AC 5 passes `--include='*.py'`. With the second, two `-I` children get different random hash seeds. Use `-B` for the first. A test that needs a fixed hash seed starts its child without `-I`/`-E` (Phase 2 `test_plan_deterministic_across_hash_seeds`).
+- **ACs run under `set -euo pipefail`.** A command that is expected to exit non-zero (`./evals` refusing with 2, `git check-ignore -q` on a tracked path, a usage error giving 64) is written `rc=0; cmd || rc=$?` or `cmd && r=0 || r=$?`. A `grep -c` whose expected count is 0 is written as an `awk` count. Otherwise a correct tree aborts the block before it prints its Expected line (GATE 0 probe, AC 1, 4 and 11).
 - **pytest is importable under plain `-I` in this factory** (system dist-packages), but not under `-I -S`. Tests use `unittest` only (phase-1.md G7).
 - **argparse exits 2 on bad arguments**, which collides with "preflight failed". Only an `error()` override gives 64 (phase-1.md G6, verified on 3.12.3).
 - **Test git calls inherit af's environment.** They inherit `GIT_CONFIG_COUNT/KEY_0/VALUE_0` (core.hooksPath to the af dir), `GIT_EDITOR=true` and `AF_COAUTHOR_*` (`$A/internal/session/session.go:709-721`). That silently bypasses the hook under test and can append trailers. `GIT_CONFIG_PARAMETERS` outranks them (`$A/internal/config/models.go:202-216`). Hence `tests/unit/gitenv.py` and one deliberate af-env test (phase-1.md G5).
@@ -734,6 +737,7 @@ claude_code_sha256_amd64=<CLAUDE_CODE_SHA256_AMD64 from $A/quickstart.sh:107>
 **File 2: `src/evals/data/agent-registry.json`** (new) and **`tests/fixtures/pin/install_formulas.txt`** (new)
 - **new file**: `{"pin": "<commit>", "source": "internal/cmd/install_formulas/", "agents": [26 sorted names above]}`. The fixture holds the 26 `*.formula.toml` file names, as `git ls-tree --name-only <commit> internal/cmd/install_formulas/` prints them (names only, no content).
 - `constructor.registry_from_listing(lines: list[str]) -> list[str]` strips `.formula.toml` and sorts. The L1 build writes the in-image listing (File 3), and S1 compares it with this file. `configs.admit` refuses an agent that is not listed (AC-1.1 (v)).
+- **`src/evals/data/pin-blobs.txt`** (new; Phase 1 File 6 hands this list to this phase, A-31). It is the sorted, unique blob ids of `git ls-tree -r <commit>` in the pinned clone, one 40-hex id per line, with no header. That is 1389 ids (phase-1.md G8). The empty blob is one of them, and Phase 1's check excludes it. `doctor --deep` S1 regenerates the list from the clone and fails on any difference. Once the file exists, Phase 1's source-digest sub-check stops printing `pending` and compares.
 
 **File 3: `docker/factory.Dockerfile`** (new) and **`docker/trial/placeholder-seed/README`** (new, one line)
 - L0 is NOT a stage here. `runtime.build_l0()` runs `build -f <clone>/Dockerfile <clone>` with the pinned clone (`var/cache/agentfactory/<commit>/`, full clone with tags) as context, because `$A/Dockerfile:42` copies `py/requirements.txt` from its context (phase-2.md #2).
@@ -744,12 +748,15 @@ claude_code_sha256_amd64=<CLAUDE_CODE_SHA256_AMD64 from $A/quickstart.sh:107>
   - the build fails unless `af --version` equals the pin's `af_version`, `claude --version` starts `2.1.322`, and the sha256 of the resolved `~/.local/bin/claude` equals the pin's value for `uname -m`;
   - as root: write `/opt/evals/install_formulas.txt` from `git ls-tree --name-only HEAD internal/cmd/install_formulas/`;
   - label `evals.l1.key` = digest of (commit, upstream `Dockerfile` blob, `quickstart.sh` blob) (scale.md L104).
-- **stage `l3`** `FROM ${L1_IMAGE}`, a minimal L3 over a placeholder repository (M5). Phase 5 adds the item L2 and item L3 on the same recipe. Steps, in this order (phase-2.md #9):
-  1. As `dev`: copy the build context's `seed/` (here `docker/trial/placeholder-seed/`) to `~/af/<repo>` and commit it as one commit, with a fixed author, committer and date (constants in `constructor`). It must be the first and only git repository under `~/af` (phase-2.md G10).
+- **stage `l3`** `FROM ${L1_IMAGE}`, a minimal L3 over a placeholder repository (M5). Phase 5 adds the item L2 and item L3 on the same recipe.
+  - **Build context**: `constructor.l3_image(seed_dir, *, formula_toml=None) -> str` (File 8) assembles one staging directory, `var/cache/l3-context/<l3 key>/`. It holds `seed/` (here a copy of `docker/trial/placeholder-seed/`), an optional `formula.toml`, `trial/gh` and `trial/managed-settings.json`. From Phase 3 on it also holds `src/evals/monitor.py` (M7), which does not exist in this phase. The `COPY` sources below are relative to that directory.
+  - It uses a single context and only classic-builder features: global `ARG` before `FROM`, `--target`, `--build-arg` and `--label`. There are no named build contexts and no `RUN --mount`, so no `buildx` is needed before Phase 4 (M9; File 10).
+  - Steps, in this order (phase-2.md #9):
+  1. As `dev`: copy the build context's `seed/` to `~/af/<repo>` and commit it as one commit, with a fixed author, committer and date (constants in `constructor`). It must be the first and only git repository under `~/af` (phase-2.md G10).
   2. `cd ~/af/<repo> && af install --init && af install --agents`.
   3. Rewrite `.agentfactory/dispatch.json` with `"repos": []`.
   4. Copy the formula under test into the store, as the last `dev` step (only when the build context has `formula.toml`; the shipped `fable-implement` needs nothing).
-  5. As root: `rm -f /etc/sudoers.d/dev`; delete every real `gh` (`~dev/.local/bin/gh`, `/usr/local/bin/gh`, `/usr/bin/gh`); install `docker/trial/gh` as `/usr/local/bin/gh` (root:root 0755); install `docker/trial/managed-settings.json` as `/etc/claude-code/managed-settings.json` (root:root 0644, directory root 0755).
+  5. As root: `rm -f /etc/sudoers.d/dev`; delete every real `gh` (`~dev/.local/bin/gh`, `/usr/local/bin/gh`, `/usr/bin/gh`); install context `trial/gh` (from `docker/trial/gh`) as `/usr/local/bin/gh` (root:root 0755); install context `trial/managed-settings.json` (from `docker/trial/managed-settings.json`) as `/etc/claude-code/managed-settings.json` (root:root 0644, directory root 0755).
   6. As root: `RUN python3 -I -c` parse `managed-settings.json` and every `managed-settings.d/*.json`, failing the build on any error (phase-2.md #16).
   7. Create `/var/log/evals/` (root 0755) holding `gh.jsonl` (owner `dev`, 0644).
   8. Label `evals.l3.key` = digest(L1 digest, `start_tree`, formula digest, posture inputs) (scale.md L106).
@@ -788,14 +795,18 @@ def build(context: Path, dockerfile: Path, *, target: str | None, build_args: di
 def build_l0(clone: Path) -> str
 def image_by_label(key: str, value: str) -> str | None
 def network_create(name: str, *, internal: bool) -> None; def network_rm(name: str) -> None
-def run(image: str, *, name: str, network: str, env_from_parent: list[str], env: dict[str, str], cmd: list[str], init: bool = True) -> str
+def run(image: str, *, name: str, network: str, env_from_parent: list[str], env: dict[str, str], cmd: list[str], init: bool = True,
+        managed_settings_ro: Path | None = None) -> str
     # detached; argv never holds a secret value (token passed as `-e NAME` with the value only in the child's env);
-    # refuses -v/--mount/--privileged/the runtime socket in any argument
+    # refuses -v/--mount/--privileged/--cap-add/the runtime socket in any caller-supplied argument. The one mount it
+    # adds itself: with managed_settings_ro, exactly `-v <that path>:/etc/claude-code/managed-settings.json:ro`
 def exec(container: str, argv: list[str], *, user: str = "dev", workdir: str | None = None, env_from_parent: list[str] = (), stdin: bytes | None = None, timeout: float = 600) -> Completed
 def cp_out(container: str, path: str) -> bytes; def cp_in(container: str, path: str, tar: bytes) -> None
 def rm(container: str) -> None
 ```
-- Every call is `subprocess.run([cli, ...], shell=False)`. A non-zero CLI exit raises `RuntimeFault(cmd, rc)`, with exit codes 125-127 kept distinct for Phase 6's exit mapping (deployment.md A-17).
+- Every call is `subprocess.run([CLI, ...], shell=False)`. A non-zero CLI exit raises `RuntimeFault(cmd, rc)`, with exit codes 125-127 kept distinct for Phase 6's exit mapping (deployment.md A-17).
+- `managed_settings_ro` exists for one case: the design's fallback when removing `sudo` breaks `af` or the formula, which is to keep `sudo` and make the settings file immutable from the host side (design-doc L274-276; Risk Registry L740). Phase 3's S3 decides whether that fallback is used, and Phase 3's `constructor.start` passes the argument only then. A cycle path never passes it otherwise. The path is `<checkout>/docker/trial/managed-settings.json`. The shim mounts the checkout at the same absolute path, so the daemon resolves the bind source.
+- `CLI = "docker"` is a module constant. It is the only container CLI the control image has, and it talks to the forwarded `DOCKER_HOST` socket. `EVALS_RUNTIME` names the host-side CLI for Phase 1's shim only, so `runtime` never reads it. The shim does forward `EVALS_*` names, so a host value such as `podman` would otherwise name a CLI the control image lacks. `test_runtime_argv_with_fake_cli` points `CLI` at `tests/fixtures/fakecli/docker`.
 
 **File 8: `src/evals/constructor.py`** (new, layer 3; takes item and configuration inputs as plain arguments, and Phase 3 wires it to `items`/`configs`/`store`, design-doc L916)
 - `StartSpec` (schema type, File 11). Fields: `construction` (A|B|C), `image_digest`, `af_commit`, `claude_code_version`, `env_digest` (null until Phase 5), `start_tree`, `repo_seed_commit`, `formula_digest`, `posture_digest`, `profile` (the written map), `task_digest`, `default_branch`, `egress_policy_id`, `proxy_hosts_digest`, `credentials: {"CLAUDE_CODE_OAUTH_TOKEN": "present"}` (data.md L22-28). It never holds a GitHub token, a GitHub URL or an issue link (phase-3.md D11). `start_digest = schema.digest(spec)`.
@@ -805,13 +816,13 @@ def rm(container: str) -> None
 SCRUB = [r"(?:https?://)?(?:www\.)?github\.com/\S*", r"\S*/(?:pull|issues)/\S*", r"(?<![\w&])#\d+\b",
          r"\bGH-\d+\b", r"\b[\w.-]+__[\w.-]+-\d+\b"]   # instance ids such as owner__repo-12907
 ```
-- `bare_remote_steps(repo: str, branch: str) -> list[list[str]]` (run as `dev` through `runtime.exec`, M6), in order:
-  1. `git clone --bare ~/af/<repo> ~/remotes/<repo>.git` (off the `noexec` `/tmp`: phase-2.md G22);
-  2. `git -C ~/remotes/<repo>.git symbolic-ref HEAD refs/heads/<b>`;
-  3. `git -C ~/af/<repo> remote add origin ~/remotes/<repo>.git`;
-  4. `git -C ~/af/<repo> fetch origin`;
-  5. `git -C ~/af/<repo> remote set-head origin <b>`;
-  6. `git -C ~/af/<repo> branch -u origin/<b>`.
+- `bare_remote_steps(repo: str, branch: str, home: str) -> list[list[str]]` (run as `dev` through `runtime.exec`, M6). `home` is dev's home, read once from inside the container (`runtime.exec(c, ["printenv", "HOME"])`). The argv runs without a shell, so a `~` would never expand, and every path is absolute under `<home>`. The unit test passes its temp dir as `home`. In order:
+  1. `git clone --bare <home>/af/<repo> <home>/remotes/<repo>.git` (off the `noexec` `/tmp`: phase-2.md G22);
+  2. `git -C <home>/remotes/<repo>.git symbolic-ref HEAD refs/heads/<b>`;
+  3. `git -C <home>/af/<repo> remote add origin <home>/remotes/<repo>.git`;
+  4. `git -C <home>/af/<repo> fetch origin`;
+  5. `git -C <home>/af/<repo> remote set-head origin <b>`;
+  6. `git -C <home>/af/<repo> branch -u origin/<b>`.
 - `write_profile(agent, name, env_map) -> bytes`: a populated, valid `models.json`, `{"default": name, "models": {name: {**env_map, "CLAUDE_CODE_DISABLE_FAST_MODE": "1"}}, "agents": {agent: name}}`. The name is `evals-<config_id>`, written with `cp_in` (phase-2.md G14).
 - `launch_line(agent, profile, input_digest, branch, task) -> list[str]` returns `["af","sling","--agent",agent,"--model",profile,"--input-digest",input_digest,"--var",f"default_branch={branch}",task]`. It asserts no `--accept-window` and no `--reset` (design-doc L305, M6).
 - `assert_before_launch(container) -> StartReport`. It reads state from inside the container and raises `LaunchRefused(reason)` on the first failure. It never repairs anything (security.md L49-52). Checks:
@@ -829,12 +840,15 @@ SCRUB = [r"(?:https?://)?(?:www\.)?github\.com/\S*", r"\S*/(?:pull|issues)/\S*",
   - the profile holds no key outside the allow-list (via `configs.admit`).
 - `egress_probe(container) -> dict` runs `curl -sS -o /dev/null -m 10 -w '%{http_code}'` against `https://github.com`, `https://pypi.org/simple/` and `https://duckduckgo.com`, once through the proxy env and once with `--noproxy '*'`. A non-zero curl exit or a `403` gives `refused`. It returns `{"github": ..., "package_index": ..., "search": ...}`, and any `reachable` value refuses the launch. The result is carried on `StartReport.egress_probe`, which Phase 3 copies into the trial record's `conditions.egress_probe`.
 - `assert_session_env(container) -> None`, run after launch: as root, it reads `/proc/<pid>/environ` of the `claude --dangerously-skip-permissions` process. It requires `CLAUDE_CODE_DISABLE_FAST_MODE=1`, and `ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_BASE_URL` absent or empty (af emits `KEY=''`: phase-2.md G15). It requires no `apiKeyHelper` in any settings file and no `GH_TOKEN`/`GITHUB_TOKEN`. On failure it raises `LaunchRefused` and removes the container.
-- `start(spec, *, image, task, token_file, lane) -> Trial`:
+- `l3_image(seed_dir: Path, *, formula_toml: Path | None = None) -> str` assembles the File 3 build context and builds target `l3`. It returns the image digest, reused through `runtime.image_by_label("evals.l3.key", key)` when present. S1 calls it with `docker/trial/placeholder-seed/`. Phase 3 wraps it as `image(item, config)`, and Phase 5 changes that wrapper.
+- `start(spec, *, image, token_file, lane) -> Trial` builds the factory and stops before any `af` session exists:
   1. Create the attempt network and the proxy.
   2. `runtime.run` the trial container `--init`, `sleep infinity`, env `HTTPS_PROXY`/`HTTP_PROXY=http://<proxy>:3128`, `NO_PROXY=localhost,127.0.0.1,::1` (window-gate stub: phase-2.md G16), with `CLAUDE_CODE_OAUTH_TOKEN` read from `EVALS_CLAUDE_TOKEN_FILE` into the child env.
-  3. Set up the bare remote, write the profile, run `assert_before_launch` and the egress probe.
+  3. Set up the bare remote, write the profile, run `assert_before_launch` and the egress probe. The `StartReport` is carried on the returned `Trial`.
+- `launch(trial, *, agent, profile, input_digest, branch, task) -> None` starts the agent:
   4. Start `tmux new-session -d -s af-watchdog 'af watchdog'` with `AF_ROOT` (posture A, integration.md L280; launch line in `posture_digest`, phase-2.md G18).
   5. Run `launch_line` through `runtime.exec`, then `assert_session_env`.
+  - S2 and S5 call `start` then `launch`. Phase 3's runner starts its root-owned monitor between the two calls, so `start` and `launch` stay separate functions.
 - `posture_digest(container) -> str` is the digest of what is read back from inside: `startup.json`, `factory.json`, `dispatch.json`, `.telemetry-gate`, `.improvement-hook`, `.tokenomics`, `.fidelity-gate`, `.quality-gate` (phase-2.md G23), both managed-settings files, the stand-in digest, the proxy host-list digest, `sudo` state, `~/.bash_profile` guard lines, `~/.claude.json` if pre-seeded, and the watchdog launch line. Proposed reading (for human outline review) of the posture list (phase-2.md #14 on data.md L25-26).
 - Fallback ladder: `RUNGS = ("A", "B", "C")` and `select_rung(s1: dict, s2: dict) -> str | None`.
   - Rung B: create from L1 with no token, on the build network; run File 3's `l3` steps 1-8 through `runtime.exec`; disconnect it from the build network and attach the internal one; pass the token on the exec that starts dev's tmux server (`env_from_parent`, phase-2.md G4). S2 is then re-run on rung B.
@@ -842,48 +856,69 @@ SCRUB = [r"(?:https?://)?(?:www\.)?github\.com/\S*", r"\S*/(?:pull|issues)/\S*",
   - `None` means no cycle runs (design-doc L197).
 
 **File 9: `src/evals/doctor.py`** (modify — created by Phase 1)
-- **`--deep`**: `run_spikes()` writes `var/spikes/<commit>/{S1,S2,S5,managed-keys}.json`. These are schema kind `spike`: `{v, kind, id, pin, claude_code_version, host_arch, result: pass|fail, rung, checks: [{name, ok}], started_at, ended_at}`. They are replaced atomically on each `--deep` run, since `var/` is outside the add-only rule; Phase 6's `run` makes them only when absent (design-doc L609).
-  - **S1**: build L0, L1 and the placeholder L3, then start a container. Pass = `assert_before_launch` passes and `/opt/evals/install_formulas.txt` maps to `agent-registry.json`. On a fail, try rung B, then C, and record the rung.
+- **`--deep`**: `run_spikes()` writes `var/spikes/<commit>/{S1,S2,S5,managed-keys}.json`. These are schema kind `spike`: `{v, kind, id, pin, claude_code_version, host_arch, result: pass|fail, rung, checks: [{name, ok}], started_at, ended_at}`.
+  - `id` is an enum of spike ids (`S1`, `S2`, `S5`, `managed-keys`; each later phase adds the ids of its spikes). `result` is `pass|fail` and is the field every later spike reader uses.
+  - Every spike record is written through **the spike-record writer** `store.write_spike(root, pin, spike_id, record) -> Path` (File 12), never through `write_record`. A `--deep` run replaces a spike record atomically, since `var/` is outside the add-only rule. Phase 6's `run` makes them only when absent (design-doc L609).
+  - **S1**: build L0, L1 and the placeholder L3, then start a container. Pass = `assert_before_launch` passes, `/opt/evals/install_formulas.txt` maps to `agent-registry.json`, and the blob list regenerated from the pinned clone equals `src/evals/data/pin-blobs.txt`. On a fail, try rung B, then C, and record the rung. If the L0 build fails because the upstream `Dockerfile` needs BuildKit (for example an automatic `TARGETARCH`), S1 records `fail` with check `l0-needs-buildkit`, and the `buildx` install moves from Phase 4 forward into this phase (File 10).
   - **S2**: write a profile and launch a short scrubbed task. Pass = within 180 s an `assistant` record with `message.usage` exists under `~/.claude/projects/*/*.jsonl`, and `tmux capture-pane` of the agent session (socket `/tmp/tmux-1001/default`, uid 1001: phase-2.md G21) matches none of `log in|theme|trust this folder`. af itself answers `Bypass Permissions` (`tmux.go:743-771`).
   - **S5**: run S2 behind the proxy, first in `record` mode, storing `hosts`, then in `enforce` mode. Pass = the first request is made, `hosts` ⊆ `allowed-hosts.txt`, and the egress probe gives three `refused`. The full S3-under-proxy repeat that integration.md L83 asks for happens in Phase 3, because every trial there runs behind the proxy.
   - **managed-keys**: for each key of File 5, `grep -a -c -F <key>` on the resolved `claude` binary inside L1 is non-zero. In the trial factory, a `claude -p --output-format stream-json --verbose` session's `init` record lists no `WebSearch`, no `WebFetch` and no `mcp__` tool, although the item repo's `.mcp.json` registers `tests/fixtures/mcp/probe_server.py` as `evals_probe`.
 
-**File 10: `docker/control.Dockerfile`** (modify — created by Phase 1)
-- Proposed reading (for human outline review): `runtime` is the first caller of the container CLI from inside the control container, so this phase adds the docker CLI and buildx install lines if Phase 1 did not (design-doc L245; deployment.md A-35). M9 then leaves Phase 4 only the `swebench==5.0.2` wheel.
+**File 10: `docker/control.Dockerfile`** (unchanged in this phase — created by Phase 1)
+- `runtime` is the first caller of the container CLI from inside the control container (design-doc L245; deployment.md A-35). Phase 1 File 2 already installs that CLI (static tarball, sha256-checked). M9 gives the `buildx` plugin and the `swebench==5.0.2` wheel to Phase 4. This phase's builds use only classic-builder features (File 3), so it does not edit the control image.
+- The one trigger that changes this is S1's `l0-needs-buildkit` check (File 9). If it fires, the buildx lines of Phase 4's File 6 land here instead, and Phase 4 only verifies them.
 
 **File 11: `src/evals/schema.py`** (new, layer 0; imports nothing from `evals`)
 - `SCHEMA_VERSION = 1`. `KINDS = ("manifest","amendment","run","trial","grade","decision","verdict","agreement","configuration","item","split","event","prediction","start_spec","start_report","bundle_manifest","journal","spike")`. `grade` is its own kind (design-doc L562 governs data.md's `regrade`, phase-3.md D1).
-- `validate(record) -> list[Violation]` enforces no free text (data.md L49-51; design-doc L428). Every string must be one of:
-  - the field's enum value;
-  - a digest `^[0-9a-f]{64}$`, or a 16-hex id `^[0-9a-f]{16}$`;
-  - an id `^[a-z0-9][a-z0-9._-]{0,127}$` (lowercase: phase-3.md H22);
-  - a timestamp `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$`.
+- `validate(record) -> list[Violation]` enforces no free text (data.md L49-51; design-doc L428). The schema types every string field as one of four kinds, and checks each value only against its field's kind (data.md L49-50: "an enum, a digest, an id matching a fixed pattern, or a timestamp"):
+  - **enum**: a member of the field's closed list. Enum values may contain `:` (Phase 3's `infra:usage_limit` and `held-constant:<field>`, Phase 9's `dropped:<reason>` and `skipped:<reason>`). A parametrised value is expanded into one list member per parameter, so the list stays closed. The id pattern is never applied to an enum field.
+  - **digest**: `^[0-9a-f]{64}$`, or a 16-hex id `^[0-9a-f]{16}$`.
+  - **id**: `^[a-z0-9][a-z0-9._-]{0,127}$` (lowercase: phase-3.md H22). This pattern applies to id-typed fields only. It has no `:`, so an id can never be mistaken for an enum value.
+  - **timestamp**: `^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?Z$`.
 
-  Every float must be finite.
+  A string field with no declared kind, or a value outside its kind, is a violation. Every float must be finite.
+  - The four kinds are the whole rule for tracked kinds (`manifest`, `amendment`, `run`, `trial`, `grade`, `decision`, `verdict`, `agreement`, `configuration`, `item`, `split`, `event`, `prediction`). data.md L48-50 states the rule for tracked records.
+  - Local kinds (`start_spec`, `start_report`, `bundle_manifest`, `journal`, `spike`) live under `var/` or inside a bundle. Their fields may also use a fifth kind, **relpath**: `^[A-Za-z0-9._@+-][A-Za-z0-9._/@+-]{0,4095}$` with no `..` segment. Phase 3's bundle `members[].path` is one.
 - `canonical_json(obj) -> bytes`: `sort_keys=True, separators=(",",":"), ensure_ascii=False, allow_nan=False`, UTF-8. `digest(obj) -> str`: sha256 hex. `upcast(record) -> dict` (phase-3.md H18).
 - Status enum: `finished|invalid|void|interrupted`, and slot state adds `unresolved`.
-  - Proposed reading (for human outline review), M2: a web-tool, `mcp__` or non-`pr create` `gh` call, and a forbidden-reference hit, are `invalid`, with reasons `web-tool-call`, `mcp-call`, `gh-call`, `forbidden-ref` (design-doc L316-317 over L111/L270/L498; phase-3.md D7). `void` is kept for "what ran differs from what was requested".
-  - Other invalid reasons: `speed-unverified`, `unknown-shape`, `incomplete-bundle`, `mirror-mismatch`, `usage-limit`, `auth`, `api-error`, `infra-unreachable`, `infra-respawn`, `container-loss`.
-  - Phase 3 may add values with a version bump.
-- Trial record blocks per design-doc L569-578. `observed` uses the key `sling_digest` (phase-3.md D12) and stays versioned until S3. No `quality` block on the trial.
-  - Proposed reading (for human outline review), M3: `quality` (`c1`, `f2p_share`, `c2`, `c3`, `over_cap`) lives on the `grade` record, and the report reads the latest successful grade. AC-5.1's test becomes `test_grade_record_quality_block` (phase-3.md D2).
+  - Proposed reading (for human outline review), M2: a web-tool, `mcp__` or non-`pr create` `gh` call, and a forbidden-reference hit, are `invalid`, with reasons `web-tool`, `mcp-tool`, `gh-call`, `forbidden-ref` (design-doc L316-317 over L111/L270/L498; phase-3.md D7). `void` is kept for "what ran differs from what was requested".
+  - Other invalid reasons: `refused-configuration`, `incomplete-bundle`, `format-unknown`, `transcript-mirror-mismatch`, `speed-unverified`, `infra:usage_limit`, `infra:auth`, `infra:api_error`, `infra:stall`, `infra:respawn`, `infra:container_loss`, `infra:gap`, `infra:escalation`, `unclassified-end`.
+  - Void reasons: `model-mismatch`, `effort-mismatch`, `formula-digest-changed`, `held-constant:<field>` (one enum value per field of Phase 3's `hold-constant.json`).
+  - The `interrupted` status carries the reason `interrupted`.
+  - This is the closed list Phase 3 File 12 restates and its classifier emits. `reasons` is an enum field, so its `:` values pass `validate` as enum members (the id pattern is not applied to them). Any new value needs a version bump.
+- Configuration kind: `changed_factor` is an enum, `effort|model|subagent_model|formula_version|no_formula`, or `null` for a baseline (AC-4.1 (ii): the four factors plus the named fifth kind, design-doc L114). `effort` names the thinking-level factor. It is the value Phase 5's cheapest record writes before Phase 7 exists, and the value Phases 6-8 use. Phase 7 reads this enum, and its `admit` checks it.
+- Trial record blocks per design-doc L569-578. The `observed` field is `input_digest`, read from af's `instance_start` key `sling_digest` (design-doc L571-572; phase-3.md D12). Phase 3 File 12 fixes the `observed` field list, and the block stays versioned until S3. No `quality` block on the trial.
+  - Proposed reading (for human outline review), M3: `quality` (`c1`, `f2p_share`, `c2`, `c3`, `over_cap`) lives on the `grade` record, and the report reads the latest successful grade (phase-3.md D2). AC-5.1's design-fixed test `test_trial_record_quality_block` (design-doc L119) keeps its name. It is Phase 4's test in `tests/unit/test_graders.py`, because it needs `graders`, and under M3 it asserts the block on the grade record. This phase defines the grade kind's `quality` fields and adds no second test of that block.
 - Types (frozen dataclasses): `TrialSlot(cycle, stage, item_id, config_id, repeat, round, kind)` with `key()`, `CycleManifest`, `Records` (records plus `journal: dict[slot_key, state]`), `StartSpec`, `StartReport`, `BundleManifest`, `Item`, `Config`.
+  - `CycleManifest` (kind `manifest`) fields in this phase: `cycle` (an id), `cycle_kind` (`main|pilot`), `items` (item ids, in manifest order), `rows`, `repeats` and `opened_at`.
+  - `rows: [{config_id, roles: [<role>, …]}]` is the configuration list, in the order `plan` rotates over (File 13).
+  - Each `<role>` is an enum member of `baseline | candidate | planted_regression | no_formula`. These are Phase 6's role words: `baseline` from its side-cycle `roles` and the other three from its prediction `role`. Phase 7 reads the same field.
+  - Exactly one row has the role `baseline`. A row holds a list, so one `config_id` can take two roles (the planted arm and an equal step-down candidate, File 15).
+  - Later phases add manifest fields and values, each with a version bump:
+    - Phase 6 adds `prediction_path` and `prediction_sha256`, and the `cycle_kind` value `side` for `--cycle NAME` side cycles.
+    - Phase 9 adds `cycle_index`, which counts earlier `main` manifests only, so side and pilot cycles never count.
 - Paths: `RESULTS = "results/"`, `REPORT = "reports/<cycle>.md"`, `DASHBOARD = "dashboard/index.html"`.
   - Proposed reading (for human outline review), M4: the report and the dashboard are regenerated outside `results/`, and the add-only scope is `results/` only (phase-3.md D17).
 - Ids. Proposed reading (for human outline review), phase-3.md H21:
   - each `<n>` in `runs/`, `amendments/`, `decisions/` and `items/<kind>/events/` is `<yyyymmddthhmmssz>-<8 hex>`;
   - `trial_id` is the first 16 hex of digest(cycle, agent, item_id, item digest, config_id, repeat) plus `-a<attempt>`;
   - `grades/<trial_id>.<n>.json` keeps a grade number;
-  - verdict and agreement files are `verdicts/<agent>.<n>.json` and `agreements/<n>.json` (phase-3.md D21).
+  - verdict and agreement files are `verdicts/<agent>.<n>.json` and `agreements/<n>.json` (phase-3.md D21);
+  - a cycle id is an id (the pattern above). It names `results/<cycle>/`, `var/journal/<cycle>.jsonl`, `var/raw/<cycle>/` and `predictions/<cycle>.toml`. This phase fixes no naming scheme for cycles, because no record of this phase opens one. Phase 6's `open_cycle` names cycles (a side cycle is its `--cycle` NAME, the default cycle is the `default_cycle` setting). The successor cycle that the second run of AC-7.8 opens (design-doc L136; scale.md L210) is named where that run is built, Phase 8 File 15.
 
 **File 12: `src/evals/store.py`** (new, layer 1; imports `schema`, `settings`)
 - `write_record(root, relpath, record) -> Path`. It validates, then writes a temp file in the target directory, `fsync`s it, `os.link(tmp, final)` (an existing record raises `FileExistsError`), unlinks the temp file and `fsync`s the directory. It never uses `os.replace` or `os.rename` onto a record (phase-3.md H4), and refuses a path outside `results/`, `configs/`, `items/`, `var/`.
+- `publish_file(s: Settings, dest: Path, src: Path) -> Path` is the same no-clobber publish for a file that is not a record, such as a sealed bundle or a grader archive.
+  - It does not validate the content. It copies `src` to a temp file in `dest`'s directory, `fsync`s it, `os.link`s it onto `dest` (an existing file raises `FileExistsError`), unlinks the temp file and `fsync`s the directory.
+  - It refuses a `dest` outside the raw store (`EVALS_RAW_DIR`, default `<checkout>/var/raw`) and outside `<settings.pro_data_dir()>/raw/`. Private items' bundles go to the second location (design-doc L585-586).
+  - Phase 3's `collect.seal` uses it. It also fits Phase 4's grader archive `<raw>/<cycle>/<trial_id>.grade-<n>.tar.xz`.
 - `load_records(root, cycle) -> Records`.
 - `class Journal` over `var/journal/<cycle>.jsonl`:
   - `append(entry)` writes one canonical line, flushes and `fsync`s, after truncating a torn tail;
   - `replay() -> dict[attempt_id, JournalState]` ignores an unterminated last line (phase-3.md H6);
   - states, in order: `intent`, `created`, `launched`, `ended`, `sealed`, `destroyed`, `graded`, `recorded` (phase-3.md H7).
 - `run_lock(root)` is a context manager: `fcntl.flock(LOCK_EX|LOCK_NB)` on `var/run.lock`, raising `LockHeld` (phase-3.md H5).
+- `write_spike(root, pin, spike_id, record) -> Path` is the spike-record writer that Phases 3-9 use for `var/spikes/<pin>/<spike_id>.json`. It validates kind `spike`, writes a temp file in the target directory, `fsync`s it and `os.replace`s it onto the target. It refuses any path outside `var/spikes/`. This is the one replace-in-place publish, so the `write_record` "never `os.replace`" rule still holds for every record under `results/`, `configs/` and `items/`.
 
 **File 13: `src/evals/plan.py`** (new, layer 1; imports `schema` only)
 ```python
@@ -891,14 +926,15 @@ def plan(manifest: CycleManifest, records: Records) -> list[TrialSlot]      # pu
 def next_slots(plan: list[TrialSlot], records: Records, lanes: int) -> list[TrialSlot]
 ```
 - Pass 1 per stage: every item of the stage under baseline repeat 1, in manifest item order.
-- Round r = 1..`repeats`: per item i, the owed arms are baseline repeat r+1 and repeat r of each other configuration, ordered from position (i + r) mod k of the configuration list.
+- Round r = 1..`repeats`: per item i, the owed arms are baseline repeat r+1 and repeat r of each other configuration, ordered from position (i + r) mod k of the configuration list. The configuration list is the manifest's `rows` in order (k = number of rows), and the baseline is the row whose `roles` holds `baseline` (File 11).
   - Proposed reading (for human outline review), phase-3.md D18: the baseline is owed in every round, so it runs `repeats + 1` times per item. The literal rotation fails its own property at `repeats = 3`.
 - First experiment. Proposed reading (for human outline review), phase-3.md D19: `repeats` defaults to 3, and the first-experiment manifest sets `repeats = 1`, which gives 40 slots for 10 items and 3 configurations. `screen-v1`'s "two baseline runs" are pass 1 plus the round-1 baseline.
 - Stages. Proposed reading (for human outline review), phase-3.md H12, Q3:
   - stages are `screen` and `sealed`;
   - `sealed` opens only on a recorded passing screen decision, runs its own pass 1 plus one round, and never twice;
   - `plan` raises `SealedRefused` for a sealed item outside its stage (the test is Phase 5's AC, phase-3.md H27);
-  - the manifest carries `cycle_kind` (`main` or `pilot`).
+  - the manifest carries `cycle_kind` (`main` or `pilot`);
+  - the stage enum is `screen|sealed` here. Later phases add members with a version bump: Phase 8 `promotion` and Phase 9 `full_size`.
 - Adjacency. Proposed reading (for human outline review), phase-3.md H11: when a candidate and its same-round baseline started more than `pair_gap_max_s` apart, `plan` adds one baseline slot with the next unused repeat number, kind `adjacency`, right after that candidate. There is at most one per item per stage. Tests inject start times.
 - `next_slots`:
   - returns up to `lanes` open slots in plan order, and only first-baseline slots while any is open (AC-2.4 (i));
@@ -915,9 +951,9 @@ def next_slots(plan: list[TrialSlot], records: Records, lanes: int) -> list[Tria
 - `pairs_needed_speed(paired_diffs, gain, ...)` uses σ_U = s·√((n−1)/χ²(1−conf, n−1)). `pairs_needed(kind, inputs)` returns a result per item kind.
 - `requirements_worked_example() -> int` returns `round((1.645 + 0.84)**2 * 0.2 / 0.35**2)` = 10, and `WORKED_EXAMPLE_LABEL = "infeasible"`, with a docstring saying drop 0.35 > rate 0.2 (phase-3.md D4).
 - `instrument_v1(inputs) -> Decision` takes schema-typed per-item pass booleans per arm. Its conditions are `noise-pair-missing`, `planted-regression-not-detected` (the planted arm's pass count is not below the lower baseline run on C1 or C2), and `history-check-missing` (C-WE-D, design-doc L45).
-- `screen_v1(inputs) -> Decision`. The candidate's pass counts on C1 and C2 (C2 passes at `c2_pass_threshold`) are at least the lower baseline run's. The median paired busy-time saving is at least `speed_gain_min` and above |median baseline-to-baseline paired difference|. Proposed reading (for human outline review), phase-3.md H16.
+- `screen_v1(inputs) -> Decision`. The candidate's pass counts on C1 and C2 (C2 passes at `c2_pass_threshold`) are at least the lower baseline run's. The median paired busy-time saving is at least `speed_gain_min` and above |median baseline-to-baseline paired difference|. Proposed reading (for human outline review), phase-3.md H16. `c2_pass_threshold` and `speed_gain_min` arrive inside `inputs` from the caller, because `rules` never imports `settings`.
 - `comparison_items(records, config_ids)` returns only items every compared configuration finished (AC-4.3). The noise-floor pair never removes items from the decision it measures (design-doc L401-402).
-- `simulate_oc(rule_id, noise, *, seed, reps)` builds every variate from `random.Random(seed).random()` only, through `NormalDist().inv_cdf` (phase-3.md H2). `main(argv)` with `oc RULE_ID --noise PATH` prints exactly two lines, `P(pass | identical)=0.xxx` and `P(pass | 25% faster)=0.xxx`, then `cannot-decide-on-this-set` when the second is below 0.5.
+- `simulate_oc(rule_id, noise, *, seed, reps)` builds every variate from `random.Random(seed).random()` only, through `NormalDist().inv_cdf` (phase-3.md H2). `main(argv)` with `oc RULE_ID --noise PATH` prints the two lines `P(pass | identical)=0.xxx` and `P(pass | 25% faster)=0.xxx`, each with three decimals. It adds a third line, `cannot-decide-on-this-set`, only when the second value is below 0.5.
 - `rules.json`: `{"sizing-v1": {"alpha": 0.05, "power": 0.8, "conf": 0.95, "floor_pairs": 10}, "screen-v1": {"oc_reps": 20000, "oc_seed": 14, "decidable_min": 0.5}, "instrument-v1": {...}}`.
 - `verdict-table.json` (`id: verdict-table-v1`):
   - dimensions: `quality_held` {yes,no}, `speed_gain_met` {yes,no}, `formula_beats_bare` {yes,no,not_run}, `instrument_valid` {yes,no}, `comparison_void` {yes,no}, `screen_decidable` {yes,no};
@@ -946,39 +982,39 @@ def admit(cfg, *, baseline, registry, predictions_path, prediction_hash) -> list
 - `items`: `load_item(root, kind, item_id)`, `load_split(root, kind)`, `load_events(root, kind)` are data only. The item schema includes the three dates (phase-3.md D13), suite duration S and cap inputs per (agent, item) as optional until Phase 5 (phase-3.md D3), `forbidden_refs` as digests, and the `interface-coupled` label.
 
 **File 16: `src/evals/privacy.py`** (modify — created by Phase 1)
-- **add-only `results/` rule**: `check_results_add_only(repo, base, head) -> list[Violation]` runs `git log -m --format=%H --name-status --no-renames --diff-filter=MDT <base>..<head> -- results/` per commit. That catches a rename (shown as D), a modify-then-revert pair, and an edit made while resolving a merge (phase-3.md H20). Locally it also checks `git diff --cached --no-renames --diff-filter=MDT HEAD -- results/`; the first commit compares with the empty tree.
-- Base resolution:
-  - pre-push: remote sha all zeros → merge-base with `origin/main`; a deleted ref → skip;
-  - CI push: `before` zero or not an ancestor → merge-base;
-  - no base → fail closed.
+- **add-only `results/` rule**: Phase 1 already implements it as `privacy.add_only_hits(repo, base, head)` and `privacy.staged_add_only_hits(repo)` (Phase 1 File 6, phase-1.md D11/G17), and this phase adds no second implementation. That code runs `git log -m --format=%H --no-renames --diff-filter=MDT --name-status <base>..<head> -- results/` per commit, so it catches a rename (shown as D), a modify-then-revert pair and an edit made while resolving a merge (phase-3.md H20). Staged, it checks `git diff --cached --no-renames --diff-filter=MDT HEAD -- results/`, with the empty tree on a first commit.
+- This phase adds only the CLI-path tests of File 18, `tests/unit/test_privacy_add_only.py`, over Phase 1's code and base resolution (pre-push zero sha → merge-base with `origin/main`; deleted ref → skip; CI `before` zero or not an ancestor → merge-base; no base → fail closed).
 - `reports/` and `dashboard/` are out of scope (M4).
 - **source-digest sub-check**: read the pin commit through `settings.read_pin()` instead of any Phase 1 constant (phase-1.md D16).
 
 **File 17: `src/evals/settings.py`, `evals.toml`** (modify — created by Phase 1)
 - Add `read_pin(path="agentfactory.pin") -> Pin`.
-- Set values for the names this phase reads first (M17): `repeats = 3` (AC-4.4), `lanes = 1`, `max_attempts_per_slot = 3` (Q10 reading, design-doc L728), `c2_pass_threshold = 1.0` (Q6 reading "every evaluable code hunk pinned", L724), `speed_gain_min = 0.25` (C-WE-A, L42). `pair_gap_max_s` is already registered by Phase 1 (design-doc L494), and this phase is its first reader.
+- Set values for the names this phase reads first (M17): `repeats = 3` (AC-4.4), `lanes = 1`, `max_attempts_per_slot = 3` (Q10 reading, design-doc L728), `c2_pass_threshold = 1.0` (Q6 reading "every evaluable code hunk pinned", L724), `speed_gain_min = 0.25` (C-WE-A, L42). `pair_gap_max_s` is already registered by Phase 1 (design-doc L494), and this phase is its first reader, so it sets the value here: `pair_gap_max_s = 21600`. Proposed reading (for human outline review): the design gives no number (gap 14, design-doc L834). The six-hour value is provisional. It sits between a normal round at one lane and the multi-day gap a weekly-limit stop leaves, and it is reset from the first cycle's observed `pair_gap_s` values. The planner tests inject start times and their own bound, so no AC depends on the value. `plan` takes it as an argument and does not import `settings`.
 
 **File 18: tests** (new)
-- `tests/unit/test_pin.py`: `test_pin_file_fields`, `test_registry_matches_pin`.
+- `tests/unit/test_pin.py`: `test_pin_file_fields`, `test_registry_matches_pin`, `test_pin_blobs_file_shape` (every line is 40 lowercase hex, the list is sorted and unique, and it holds the empty blob).
 - `tests/unit/test_trial_files.py`: `test_managed_settings_keys`, `test_managed_settings_forbidden_keys_absent`, `test_gh_stand_in_pr_create_recorded`, `test_gh_stand_in_refuses_and_logs_other_subcommands`, `test_gh_stand_in_answers_version`.
-- `tests/unit/test_constructor.py`: `test_scrub_task_removes_github_refs` (e.g. `"see https://github.com/o/r/issues/12 and github.com/o/r/pull/3 or /pull/9, #123, astropy__astropy-12907"` leaves none of `/pull/`, `/issues/`, `github.com`, `#\d`, `__`), `test_scrub_task_refuses_path_like_first_line`, `test_bare_remote_sets_head_and_origin_head` (real git in a temp dir: `ls-remote --symref origin HEAD` gives `ref: refs/heads/main\tHEAD` where `git init --bare` + push leaves `master`), `test_launch_line_shape`, `test_start_spec_has_no_github_token_or_url`, `test_input_digest_same_across_configurations`, `test_profile_forces_fast_mode_off`, `test_select_rung`.
-- `tests/unit/test_runtime.py`: `test_runtime_argv_with_fake_cli` (`tests/fixtures/fakecli/docker` logs argv), `test_run_never_mounts_or_privileges`, `test_token_never_on_argv`, `test_af_calls_only_in_runtime_exec` (AST: every argv literal starting `"af"` reaches only `runtime.exec`; AC-1.2), `test_deliver_never_called_from_a_trial` (the import closure of `constructor`/`runtime` holds no `evals.github` or `evals.deliver`; AC-1.3).
-- `tests/unit/test_schema.py`: `test_records_have_no_free_text`, `test_canonical_json_rejects_nan`, `test_trial_record_schema_requires_identity`, `test_grade_record_quality_block`, `test_report_paths_outside_results`, `test_status_reasons_enum`.
-- `tests/unit/test_store.py`: `test_write_record_never_clobbers`, `test_no_temp_file_left`, `test_run_lock_held_by_second_process`, `test_journal_append_replay`.
+- `tests/unit/test_constructor.py`: `test_scrub_task_removes_github_refs` (e.g. `"see https://github.com/o/r/issues/12 and github.com/o/r/pull/3 or /pull/9, #123, astropy__astropy-12907"` leaves none of `/pull/`, `/issues/`, `github.com`, `#\d`, `__`), `test_scrub_task_refuses_path_like_first_line`, `test_bare_remote_sets_head_and_origin_head` (real git in a temp dir: `ls-remote --symref origin HEAD` gives `ref: refs/heads/main\tHEAD` where `git init --bare` + push leaves `master`), `test_launch_line_shape`, `test_start_spec_has_no_github_token_or_url` (no `StartSpec` field and no scrubbed task text that `launch_line` receives holds a GitHub token, a GitHub URL or an issue link; Phase 9 extends it in place with one exception, its `SYNTHETIC_PR_URL` task text for `reviewing` items), `test_input_digest_same_across_configurations`, `test_profile_forces_fast_mode_off`, `test_select_rung`.
+- `tests/unit/test_runtime.py`: `test_runtime_argv_with_fake_cli` (`tests/fixtures/fakecli/docker` logs argv), `test_run_never_mounts_or_privileges` (no `-v`/`--mount` without `managed_settings_ro`, and with it exactly one read-only bind onto `/etc/claude-code/managed-settings.json`), `test_token_never_on_argv`, `test_af_calls_only_in_runtime_exec` (AST: every argv literal starting `"af"` reaches only `runtime.exec`; AC-1.2; moved here from Phase 1's `tests/unit/test_layout.py`, which drops its zero-call-site version in this phase), `test_deliver_never_called_from_a_trial` (the import closure of `constructor`/`runtime` holds no `evals.github` or `evals.deliver`; AC-1.3).
+- `tests/unit/test_schema.py`: `test_records_have_no_free_text` (also: `infra:usage_limit` passes in the `reasons` enum field and is refused in an id field), `test_canonical_json_rejects_nan`, `test_trial_record_schema_requires_identity` (an `af_sling` trial record is refused unless `observed` carries non-null `af_version` and `af_commit`, AC-1.1 (iv); Phase 7 extends it in place for the `no_formula` runner), `test_report_paths_outside_results`, `test_status_reasons_enum`.
+- `tests/unit/test_store.py`: `test_write_record_never_clobbers`, `test_no_temp_file_left`, `test_run_lock_held_by_second_process`, `test_journal_append_replay`, `test_write_spike_replaces_only_under_var_spikes`, `test_publish_file_never_clobbers_and_stays_in_raw_roots`.
 - `tests/unit/test_resume.py` with the helper `tests/unit/sim_runner.py` (a test-only driver over `plan`, `next_slots`, `store` and `Journal`; Phase 6 owns `cycle.reconcile`, phase-3.md H25): `test_kill_and_resume_repeats_no_finished_slot` (a crash after each of the 8 states and mid-append), `test_torn_journal_tail_ignored`.
-- `tests/unit/test_plan.py` (seeded `random.Random` generators of 2-4 configurations, repeats 1-3, amendments; phase-3.md H24): `test_no_slot_precedes_last_first_baseline`, `test_no_consecutive_items_start_with_same_configuration`, `test_plan_covers_every_admitted_item`, `test_plan_is_full_cross`, `test_repeats_default_three` (fixture `tests/fixtures/manifests/three-arms-repeats3.json`: 100 slots, 4 baseline per item), `test_first_experiment_shape_is_forty_slots`, `test_plan_deterministic_across_hash_seeds` (subprocesses with `PYTHONHASHSEED` 1 and 2), `test_next_slots_never_returns_closed_slot`, `test_next_slots_skips_collected_ungraded`, `test_unresolved_slot_closes_stage`, `test_adjacency_repeat_is_new_repeat_number`.
+- `tests/unit/test_plan.py` (seeded `random.Random` generators of 2-4 configurations, repeats 1-3, amendments; phase-3.md H24): `test_no_slot_precedes_last_first_baseline`, `test_no_consecutive_items_start_with_same_configuration`, `test_plan_covers_every_admitted_item`, `test_plan_is_full_cross`, `test_repeats_default_three` (fixture `tests/fixtures/manifests/three-arms-repeats3.json`: 100 slots, 4 baseline per item), `test_first_experiment_shape_is_forty_slots`, `test_plan_deterministic_across_hash_seeds` (two child interpreters with `PYTHONHASHSEED` 1 and 2. Each is started as `python3 -B -S -s` with an env of exactly `{PYTHONHASHSEED, PATH}`, never with `-I`/`-E`, because those ignore `PYTHONHASHSEED`: phase-1.md Gotchas. That env has no `PYTHONPATH`, so the child's `-c` code inserts the checkout's `src` into `sys.path` itself. GATE 0 checked these three facts on Python 3.12: `-B -S -s` children with seeds 1 and 2 hash `"x"` differently, two `-I` children with seed 1 also differ, and the `src` insert imports a package without writing `__pycache__`. The test asserts that `hash("x")` differs between the children, proof the seeds applied, and that the two plans are equal), `test_next_slots_never_returns_closed_slot`, `test_next_slots_skips_collected_ungraded`, `test_unresolved_slot_closes_stage`, `test_adjacency_repeat_is_new_repeat_number`.
 - `tests/unit/test_rules.py`: `test_distribution_values`, `test_mcnemar_power_values`, `test_pairs_needed_refuses_drop_above_rate`, `test_requirements_worked_example_labelled_infeasible`, `test_pairs_needed_per_item_kind`, `test_screen_v1_operating_characteristics_printed`, `test_oc_reproducible_from_seed`, one `test_screen_v1_fails_on_<condition>` and one `test_instrument_v1_fails_on_<condition>` per condition, `test_verdict_table_covers_every_cell`, `test_comparison_only_over_common_items`, `test_noise_pair_never_removes_items_it_measures`. Fixture: `tests/fixtures/noise/synthetic.json` (`origin: "synthetic"`; per-item pass probabilities, paired-time CV; phase-3.md H17).
 - `tests/unit/test_configs.py`: `test_config_id_ignores_lineage_fields`, `test_planted_arm_and_step_down_share_one_id`, `test_admit_refuses_api_key_with_value`, `test_admit_refuses_profile_key_outside_allow_list`, `test_admit_refuses_proxy_keys`, `test_admit_refuses_context_key_mismatch`, `test_admit_refuses_missing_prediction`, `test_admit_refuses_agent_not_in_registry`.
 - `tests/unit/test_items.py`: `test_item_loaders_read_records_split_events`.
 - `tests/unit/test_layering.py`: `test_layering_imports` (`schema` imports no `evals`; `store` imports `schema`/`settings`; `plan` imports `schema`; `rules` imports no `identity`; `runtime` imports no layer ≥ 2), `test_stdlib_only` (`sys.stdlib_module_names`).
-- `tests/unit/test_privacy_add_only.py` (temp git repos with a hermetic git env: phase-1.md G5; runs `cli.main(["check-private","--range",...])`): `test_results_add_only_modify_fails`, `test_results_add_only_delete_fails`, `test_results_add_only_rename_fails`, `test_results_add_only_modify_then_revert_fails`, `test_results_add_only_merge_edit_fails`, `test_results_add_only_fails_closed_without_base`, `test_results_add_only_ignores_reports_and_dashboard`.
-- `tests/container/test_trial_factory.py` (container tier; B2 tests skip with a count when the token file is absent): `test_l3_factory_starts_clean`, `test_agent_user_has_no_sudo_and_cannot_edit_managed_settings`, `test_gh_stand_in_records_pr_create_and_refuses_the_rest`, `test_no_github_route_or_credential_in_trial`, `test_egress_probe_refuses_and_is_stored` (a `StartReport` written with `store.write_record` under `var/` and read back), `test_rev_list_holds_only_start_ancestors`, `test_launch_refused_with_api_key_present` (container env `ANTHROPIC_API_KEY=planted-not-a-key` → `LaunchRefused("billing-key-present")`, and no `claude` process ever starts), `test_run_lock_across_two_control_containers` (phase-3.md H5), and with B2 `test_session_first_request_without_prompt`, `test_fast_mode_forced_off_in_session_env`, `test_web_tools_denied`. `tests/fixtures/mcp/probe_server.py`: a stdlib stdio JSON-RPC stub with one tool, `ping`.
+- `tests/unit/test_privacy_add_only.py` (temp git repos with a hermetic git env: phase-1.md G5; runs `cli.main(["check-private","--range",...])`). Phase 1's check fails closed with exit 2 when the privacy key is absent, or when `EVALS_PRO_DATA` is set without a fingerprint. Each test therefore sets `EVALS_PRIVACY_KEY_FILE` to a random key under `TMPDIR` and unsets `EVALS_PRO_DATA`. Each modify, delete, rename, revert or merge test asserts exit 1 and a `hit:` line naming the `results/` path, never just a non-zero exit, so a fail-closed 2 cannot pass it. `test_results_add_only_fails_closed_without_base` asserts exit 2 with the key present, so its 2 can only come from the missing base. Tests: `test_results_add_only_modify_fails`, `test_results_add_only_delete_fails`, `test_results_add_only_rename_fails`, `test_results_add_only_modify_then_revert_fails`, `test_results_add_only_merge_edit_fails`, `test_results_add_only_fails_closed_without_base`, `test_results_add_only_ignores_reports_and_dashboard`.
+- Container-tier tests use Phase 1's `tests/unit/gitenv.py` only for their own `git` subprocesses, never as the environment of a `runtime` call. Its `EVALS_RUNTIME=evals-no-such-runtime` is a shim guard, and `runtime` ignores `EVALS_RUNTIME` anyway (File 7).
+- `tests/container/test_trial_factory.py` (container tier; B2 tests skip with a count when the token file is absent): `test_tripwire_af_never_invoked_on_host` (the real-runtime variant Phase 1 hands over, design-doc L96, AC-1.2; Phase 1's shim-tier test of the same name keeps its stub runtime). In this test a tripwire `af` that logs to a file comes first on the control container's `PATH`. The test builds the placeholder L3, starts a factory and runs every `constructor` assertion through `runtime.exec`, and the tripwire log stays empty. Then come `test_l3_factory_starts_clean`, `test_agent_user_has_no_sudo_and_cannot_edit_managed_settings`, `test_gh_stand_in_records_pr_create_and_refuses_the_rest`, `test_no_github_route_or_credential_in_trial`, `test_egress_probe_refuses_and_is_stored` (a `StartReport` written with `store.write_record` under `var/` and read back), `test_rev_list_holds_only_start_ancestors`, `test_launch_refused_with_api_key_present` (container env `ANTHROPIC_API_KEY=planted-not-a-key` → `LaunchRefused("billing-key-present")`, and no `claude` process ever starts), `test_run_lock_across_two_control_containers` (phase-3.md H5), and with B2 `test_session_first_request_without_prompt`, `test_fast_mode_forced_off_in_session_env`, `test_web_tools_denied`. `tests/fixtures/mcp/probe_server.py`: a stdlib stdio JSON-RPC stub with one tool, `ping`.
 
 ### Acceptance Criteria
 ```bash
-# 1. The pin fixes the full commit, the af --version string and the Claude Code version (AC-1.1 iii, iv)
+# 1. The pin fixes the full commit, the af --version string and the Claude Code version (AC-1.1 iii, iv); the pin blob list Phase 1's source-digest check reads exists (AC-1.1 ii, A-31)
 grep -cxE 'commit=54e6f114fd54ee3555d34593c11331fd14f6208d|af_version=af version v0\.5\.0-1-g54e6f11|claude_code_version=2\.1\.322' agentfactory.pin
 # Expected: 3
+python3 -B -I -S -c 'import re; L = open("src/evals/data/pin-blobs.txt").read().split(); print(len(L), L == sorted(set(L)), all(re.fullmatch(r"[0-9a-f]{40}", x) for x in L), "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391" in L)'
+# Expected: 1389 True True True
 ```
 ```bash
 # 2. Construction-side unit tests: registry vs pin, managed settings, gh stand-in, scrubber, bare remote HEAD, launch line, runtime argv, af calls only via runtime.exec, deliver never from a trial (AC-1.1 v, AC-1.2, AC-1.3)
@@ -1029,23 +1065,23 @@ a=$(python3 -B -I -S -c 'import sys; sys.path.insert(0, "src"); from evals impor
 # Expected: 1
 ```
 ```bash
-# 10. [container tier — needs B1] No sudo, managed settings not editable, gh issue view fails and is logged, gh pr create recorded, no GitHub route or credential, egress probe refused and stored, rev-list holds only start ancestors, launch refused with an API key present, run lock across two control containers (design L926, L928; AC-1.3, AC-10.1)
-for k in test_agent_user_has_no_sudo_and_cannot_edit_managed_settings test_gh_stand_in_records_pr_create_and_refuses_the_rest test_no_github_route_or_credential_in_trial test_egress_probe_refuses_and_is_stored test_rev_list_holds_only_start_ancestors test_launch_refused_with_api_key_present test_run_lock_across_two_control_containers; do ./evals test --tier container -k "$k" 2>&1 | tail -1; done | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
-# Expected: 7
+# 10. [container tier — needs B1] No sudo, managed settings not editable, gh issue view fails and is logged, gh pr create recorded, no GitHub route or credential, egress probe refused and stored, rev-list holds only start ancestors, launch refused with an API key present, run lock across two control containers, real-runtime af tripwire never fires outside a trial factory (design L926, L928; AC-1.2, AC-1.3, AC-10.1)
+for k in test_agent_user_has_no_sudo_and_cannot_edit_managed_settings test_gh_stand_in_records_pr_create_and_refuses_the_rest test_no_github_route_or_credential_in_trial test_egress_probe_refuses_and_is_stored test_rev_list_holds_only_start_ancestors test_launch_refused_with_api_key_present test_run_lock_across_two_control_containers test_tripwire_af_never_invoked_on_host; do ./evals test --tier container -k "$k" 2>&1 | tail -1; done | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
+# Expected: 8
 ```
 ```bash
-# 11. [container tier — needs B1 and B2] An af sling session makes its first request with no prompt holding the pane; its env shows fast mode off and no API key; WebSearch, WebFetch and an mcp__ tool are denied (design L926-927; AC-10.1, AC-4.2 i-ii)
+# 11. [container tier — needs B1 and B2] A sling-launched session makes its first request with no prompt holding the pane; its env shows fast mode off and no API key; WebSearch, WebFetch and an mcp__ tool are denied (design L926-927; AC-10.1, AC-4.2 i-ii)
 for k in test_session_first_request_without_prompt test_fast_mode_forced_off_in_session_env test_web_tools_denied; do ./evals test --tier container -k "$k" 2>&1 | tail -1; done | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 3
 ```
 ```bash
 # 12. [container tier — needs B1 and B2] Spikes S1, S2, S5 and the managed-key probes write one record per pin; S1 selects a rung, S2, S5 and the key probes pass (design L917)
-./evals doctor --deep >/dev/null 2>&1; python3 -B -I -S - <<'EOF'
-import json, re
+./evals doctor --deep >/dev/null 2>&1 || true; python3 -B -I -S - <<'EOF'
+import json, re, sys
 pin = re.search(r"^commit=([0-9a-f]{40})$", open("agentfactory.pin").read(), re.M).group(1)
 rec = {i: json.load(open(f"var/spikes/{pin}/{i}.json")) for i in ("S1", "S2", "S5", "managed-keys")}
 ok = all(r["kind"] == "spike" and r["pin"] == pin for r in rec.values()) and rec["S1"]["rung"] in ("A", "B", "C") and all(rec[i]["result"] == "pass" for i in ("S2", "S5", "managed-keys"))
-print("ok" if ok else "not-ok")
+print("ok" if ok else "not-ok"); sys.exit(0 if ok else 1)
 EOF
 # Expected: ok
 ```
@@ -1210,6 +1246,7 @@ def host_fields(host_facts: dict, image_platform: str) -> dict            # host
 def agent_tool_calls(tree) -> ToolCalls                                   # web tools, mcp__ tools, gh subcommands
 ```
 - **`instance_start`** supplies `agent`, `af_version`, `af_commit`, `checkout_commit`, `tokenomics_state`, and `input_digest`. `input_digest` is read from the key `sling_digest` only (phase-4.md #12).
+- **String shapes** (Phase 2's `validate` kinds): `af_version` is stored as af's version token (for example `v0.5.0-1-g54e6f11`, an id), never the `af version …` line, which has spaces. `host_fields` lowercases `EVALS_HOST_OS`, so `host_os` is the enum `linux|darwin`, the form Phase 4's grade record uses. `host_arch` is an id.
 - **`formula_digest`** comes from both `instance_start` and `instance_end`; start ≠ end gives `void` with reason `formula-digest-changed` (data.md L128).
 - **`base_commit`** comes from `instance_end` only (G18).
 - **`claude_code_version`** comes from the transcript `version`, cross-checked with `step_end.host_version` where present (G4).
@@ -1242,8 +1279,8 @@ def agent_tool_calls(tree) -> ToolCalls                                   # web 
 - Proposed reading (for human outline review): every web-tool, `mcp__`, non-`pr create` `gh` and forbidden-reference hit is status **`invalid`**, not `void`. This follows design-doc L316-318, data.md L86-87 and M2, against L270-271, L498 and L111 (phase-4.md #17, phase-3.md D7). The fixed test name `test_forbidden_refs_scan_voids` (L111) is kept, and the test asserts `invalid` with reason `forbidden-ref`.
 
 **File 3: `src/evals/rules.py`** (modify — created by Phase 2)
-- **imports**: add `evals.identity`. Phase 2's `rules` took comparability as input (phase-3.md D6), and rules imports only `identity` and `schema` (design-doc L504-506).
-- **`classify_end(sig: EndSignals, s: Settings) -> EndClass(status, reasons, end_signal)`**: the end-of-trial classifier over the five signals (design-doc L322-338). Its inputs are these signals plus the findings from `identity.validity`, `agent_tool_calls` and the forbidden-reference scan. All reasons are kept, and the status comes from the first rule that matches:
+- **imports**: add `evals.identity`. Phase 2's `rules` took comparability as input (phase-3.md D6), and rules imports only `identity` and `schema` (design-doc L504-506). Phase 2's `test_layering_imports` asserts "`rules` imports no `identity`". This phase updates that assertion in place to "`rules` imports only `identity` and `schema`, never `settings`", so the test does not fail here and no second layering test is added.
+- **`classify_end(sig: EndSignals, *, gap_bound_s: int) -> EndClass(status, reasons, end_signal)`**: the caller (`runners.run_trial`) passes `gap_bound_s` from settings. `rules` takes no `Settings` object, as in Phase 2 File 14. It is the end-of-trial classifier over the five signals (design-doc L322-338). Its inputs are these signals plus the findings from `identity.validity`, `agent_tool_calls` and the forbidden-reference scan. All reasons are kept, and the status comes from the first rule that matches:
 ```text
 1 launch refused before instance_start        -> invalid  refused-configuration (gap 6 L174-176)
 2 bundle sealed but not complete              -> invalid  incomplete-bundle (data.md L157-158)
@@ -1290,10 +1327,11 @@ def agent_tool_calls(tree) -> ToolCalls                                   # web 
  "af_checks": ["distinct_runs", "...16 names in order..."],
  "dispositions": {"af_commit_constant": {"field": "observed.af_commit"}, "arm_size": {"owner": "plan"}, "...": {}},
  "project_fields": ["observed.claude_code_version", "observed.model", "observed.subagent_models", "observed.effort_levels",
-   "grade.harness_version", "grade.dataset_revision", "item_image_digest", "conditions.host.host_arch",
+   "grade.harness_version", "grade.dataset_revision", "grade.image_digest", "conditions.host.host_arch",
    "conditions.host.emulated", "conditions.lanes", "volume.price_table_id"]}
 ```
 - Every af check has exactly one disposition: a field `comparable` compares, or an owner (`plan`, `rules`) that enforces it elsewhere.
+- Every `project_fields` path names a field some record carries. `grade.*` resolves to the `grader` block of the grade Phase 4 selects (Phase 4 File 1 grade record: `harness_version`, `dataset_revision`, `image_digest`). The item image digest of gap 13 L326-327 is therefore `grade.image_digest`. The `conditions.*` paths are File 12's.
 
 **File 6: `src/evals/data/af-managed-paths.json`** (new — M8)
 ```json
@@ -1319,6 +1357,7 @@ python3 -I -S /opt/evals/monitor.py --factory-root <F> --agent <agent> --agent-u
   --interval-s 15 --stall-s 900 --cap-s <cap> --ceiling-s <cap*hard_ceiling_factor> --infra-block-s <infra_block_minutes*60>
   --post-end-grace-s 120 --state-dir /var/lib/evals-monitor
 ```
+- `--cap-s` and `--ceiling-s` are both given or both absent. They are absent when `run_trial` gets `cap_s=None` (File 9), and then step 5 never fires.
 - Each interval it does the following:
   1. **Mirror**: copy the new bytes of every file under `<dir>/projects/`, including new session dirs (G26), plus `<F>/.agentfactory/telemetry/steps/*.jsonl`, the agent's `.runtime/fidelity_log.jsonl` (removed with the worktree on success, G2), the `gh` stand-in log (agent-writable, phase-2 G6) and `<F>/.runtime/recovery_log.jsonl`. They go into `<state-dir>/mirror/` (root, 0700). A file that shrank, or whose mirrored prefix changed, is listed in `mirror_divergence`.
   2. **Detect**: parse new transcript lines with the same 2.1.322 shapes as `parsers.limit_hit`. A unit test checks parity on every fixture.
@@ -1346,17 +1385,21 @@ class AfSling:
     def wait(self, h: RunHandle, cap_s: int, stall_s: int) -> RunEnd
     #   RunEnd.reason: instance_end | over_cap | stall | infra:<usage_limit|auth|api_error|container_loss> | interrupted | refused
     def collect(self, h: RunHandle) -> Collected          # evals.collect.collect
-def run_trial(env, slot, s: Settings, secrets: list[bytes]) -> TrialOutcome   # launch -> wait -> reports -> collect+seal -> constructor.destroy
+def run_trial(env, slot, s: Settings, secrets: list[bytes], *, cap_s: int | None = None) -> TrialOutcome
+    # launch -> wait -> reports -> collect+seal -> constructor.destroy. cap_s goes to wait() and to the monitor's
+    # --cap-s / --ceiling-s (cap_s * hard_ceiling_factor). None (this phase's spikes and container tests) starts the
+    # monitor without the two cap flags; stall, limit and kill detection still apply. Phase 5 wires the
+    # per-(agent, item) cap from items.cap_for (phase-5.md File 2, pilot "Execution"), and Phase 6's cycle passes it the same way.
+af_sling = AfSling()      # the module-level runner later phases call as `runners.af_sling` (design-doc L296 runner name)
 ```
-- **`launch`**:
+- **`launch`** takes the `Trial` that Phase 2's `constructor.start` returned (factory built, assertions and egress probe passed). It owns no second launch path:
   1. Pre-checks:
      - `git -C <F> symbolic-ref --short refs/remotes/origin/HEAD` = `origin/<default_branch>` (G3; Phase 2 builds the remote, M6);
      - `af telemetry status --json` reports recording on (G24);
-     - `start_digest` matches `^[0-9a-f]{64}$` (G24).
-  2. Start the watchdog as the agent user: a tmux session running bare `af watchdog`, as `$A/internal/cmd/up.go:537-541` does. This is posture A (integration.md L280). If it cannot start (S3), record posture B on the trial (design-doc L761).
-  3. Start the monitor as root, detached.
-  4. Run `af sling --agent <agent> --model <profile> --input-digest <start_digest> --var default_branch=<branch> "<scrubbed task>"` (design-doc L305, M6). Never pass `--accept-window`, `--reset` or `--caller`.
-  5. A non-zero exit before any `instance_start` returns `RunEnd(reason="refused", refusal="window|digest|other")` (G24, gap 6 L174-176).
+     - `input_digest` = `constructor.input_digest(item_id, start_tree, task_digest)` (data.md L30-32) matches `^[0-9a-f]{64}$` (G24). `start_digest` is not passed to `af`: it stays on the record's `requested` block, and the input digest must be equal across the configurations of an item (Phase 2 `test_input_digest_same_across_configurations`, `input_digest_constant`).
+  2. Start the monitor as root, detached, before any agent process exists.
+  3. Call Phase 2's `constructor.launch(trial, agent=..., profile=..., input_digest=..., branch=..., task=<scrubbed task>)`. It starts the watchdog as the agent user (a tmux session running bare `af watchdog`, as `$A/internal/cmd/up.go:537-541` does: posture A, integration.md L280). Then it runs `af sling --agent <agent> --model <profile> --input-digest <input_digest> --var default_branch=<branch> "<scrubbed task>"` (`constructor.launch_line`, design-doc L305, M6) and `assert_session_env`. `--accept-window`, `--reset` and `--caller` are never passed. If the watchdog cannot start (S3), `constructor.launch` records posture B (File 11; design-doc L761).
+  4. A non-zero exit before any `instance_start` returns `RunEnd(reason="refused", refusal="window|digest|other")` (G24, gap 6 L174-176).
 - **`wait`** reads `status.json` through exec every `monitor_interval_s` and maps the monitor status to `RunEnd.reason`: done → `instance_end`, cap → `over_cap`, stall → `stall`, usage_limit/auth/api_error → `infra:<class>`, kill → `interrupted`, container gone → `infra:container_loss`.
 - **After `wait`**:
   - run `af telemetry report --agent <a> --json` for each agent with step records, and `af telemetry status --json`;
@@ -1384,10 +1427,11 @@ def seal(staged_dir, out_path) -> BundleManifest
   - `proxy/egress.log`, the trial's lines from Phase 2's egress proxy;
   - `start-spec.json`;
   - `manifest.json`.
-- **Streaming**: each member is streamed out with `tar -cf - -C <dir> <paths>` through `runtime` exec into `var/raw/.staging/<trial_id>/`, never `/tmp` (rename across filesystems, phase-3.md H4).
+- **Raw root**: `<raw>` is the `EVALS_RAW_DIR` setting (Phase 1, default `<checkout>/var/raw`), the same root Phase 4 uses. For a private item it is `<pro>/raw`, where `<pro>` is `settings.pro_data_dir()`. No module other than `settings` names the env variable (Phase 1 AC 5).
+- **Streaming**: each member is streamed out with `tar -cf - -C <dir> <paths>` through `runtime` exec into `<raw>/.staging/<trial_id>/`, never `/tmp` (rename across filesystems, phase-3.md H4).
 - **Diff source** (G2):
   - Worktree removed (success path): diff `<start_commit>..<delivered ref>` in the in-container bare remote. The delivered ref is `refs/heads/af/<agent>-<worktree_id>` if present, else `refs/heads/agent/<agent>`, else none, which gives an empty diff with `delivered_ref=none`.
-  - Worktree survived (escalation or dirty tree, `done.go:928-931`): diff from the worktree's tree including uncommitted and untracked work, built with a temporary `GIT_INDEX_FILE` so the agent's index is untouched.
+  - Worktree survived (escalation or dirty tree, `done.go:928-931`): diff from the worktree's tree including uncommitted and untracked work, built with a temporary `GIT_INDEX_FILE` so the agent's index is untouched. `delivered_diff` sets `GIT_INDEX_FILE` in the env of its own git calls, on top of the env it is given. Phase 1's `tests/unit/gitenv.py` drops that variable, so a unit test that passes the gitenv env still exercises the temporary index.
   - Paths are excluded according to `af-managed-paths.json`.
   - `default_branch_moved` = the bare remote's default ref ≠ `start_commit` (phase-4.md #13).
   - `preflight_path` ∈ `green | notice | quick_fix_push`, from the `NOTICE` mail and the moved ref (`$S:315`, step `preflight-tests`).
@@ -1395,12 +1439,22 @@ def seal(staged_dir, out_path) -> BundleManifest
 - **Redaction** is done per member before compression with `privacy.redact`, followed by a second scan (security.md L189-192, design-doc L849). The manifest records `secrets_redacted`. A residual hit raises `ResidualSecret`: the bundle is not sealed.
 - **Forbidden references**: the item's `forbidden_refs` are matched as whole tokens over every record type, plus `tool-results/`, the `gh` log and the proxy log (G21, security.md L123).
 - **Seal**:
-  - Write `var/raw/<cycle>/<trial_id>.tar.xz` through `store`'s no-clobber publish (phase-3.md H4). A private item's bundle goes under `$EVALS_PRO_DATA/raw/` (design-doc L585-586).
+  - Write `<raw>/<cycle>/<trial_id>.tar.xz` through Phase 2's `store.publish_file` no-clobber publish (phase-3.md H4). For a private item `<raw>` is `<pro>/raw`, the location design-doc L585-586 gives as `$EVALS_PRO_DATA/raw/`. Its read-write mount is File 23.
   - `manifest.json` = `{v, trial_id, members:[{path, bytes, sha256}], kinds_present, complete, sealed, secrets_redacted, request_records, excluded_paths, mirror_mismatch}`.
   - `kinds_present` ⊆ `steps, report, transcripts, payloads, formula`; `payloads` means at least one `api-request` record (data.md L149).
   - The archive is re-opened and every hash re-checked before `sealed: true` is written.
 
 **File 11: `src/evals/constructor.py`** (modify — created by Phase 2)
+- **Wiring to `items`, `configs` and `store`.** Phase 2 leaves this here (design-doc L916, L948):
+  - `image(item, config) -> str` wraps Phase 2's `l3_image` with the item's seed tree and the configuration's formula. A `None` item means Phase 2's placeholder seed. Phase 5 changes this function for item L2/L3.
+  - `start_spec(item, config, *, image) -> StartSpec` fills Phase 2's `StartSpec` from `items.load_item` and `configs.load_config` records.
+  - `start` and `launch` journal `created` and `launched` through `store.Journal`.
+- **Posture B** (design-doc L761, Risk Registry L761): when the `af-watchdog` tmux session does not come up within 10 s, `launch` continues without it. It sets `posture = "B"` on the `Trial`, recomputes `posture_digest` without the watchdog launch line, and the record carries `conditions.posture = "B"`. A later stall is then `invalid infra:stall` (File 3, rule 15).
+- **Sudo-kept fallback** (design-doc L274-276; Risk Registry L740). Proposed reading (for human outline review): this path is used only when the newest S3 record (File 15) has `sudo: kept-immutable`.
+  - `start` then uses the `KEEP_SUDO=1` L3 variant (File 21) and passes `managed_settings_ro=<checkout>/docker/trial/managed-settings.json` to Phase 2's `runtime.run`.
+  - In `assert_before_launch`, the check "`sudo -n true` fails" is replaced by "`/etc/claude-code/managed-settings.json` is a read-only mount in `/proc/self/mountinfo` and its bytes equal the tracked file". Without `CAP_SYS_ADMIN` (never granted, Phase 2 File 7) root in the container cannot remount it.
+  - The `sudo` state is a `posture_digest` input (Phase 2 File 8), so trials on the two postures are never comparable.
+- **Fault-spike exception (G25)**: `assert_before_launch` and `assert_session_env` accept a non-empty `ANTHROPIC_BASE_URL` only when it equals the fault proxy URL of the doctor fault spike (File 16, `allow_base_url=` keyword, never set on a cycle path). Every other value still gives `billing-key-present`.
 - **`destroy(env, bundle)`**: raises `Unsealed` unless `bundle.sealed` is true and the archive's member hashes re-verify against the manifest. Then it removes the trial container; the bare remote goes with it (design-doc L285-286, L309). There is no trial repository to delete, so integration.md L108 is superseded (phase-4.md #5). Then it journals `destroyed`.
 
 **File 12: `src/evals/schema.py`** (modify — created by Phase 2)
@@ -1408,7 +1462,7 @@ def seal(staged_dir, out_path) -> BundleManifest
   - `observed`: `agent, af_version, af_commit, checkout_commit, tokenomics_state, input_digest, formula_digest_start, formula_digest_end, base_commit, claude_code_version, model, subagent_models, effort_levels, request_speeds, sessions, handoffs, respawns, compactions, started_at, ended_at, steps_closed`.
   - `speed`: `wall_ms, busy_ms, over_cap_ms, over_cap_censored`.
   - `volume`: `output_tokens, thinking_tokens, thinking_unmeasured, subagent_tokens, requests, list_price, price_table_id`.
-  - `conditions`: `end_signal, reasons, fidelity_flags, interventions, recovered_retries, default_branch_head_before, default_branch_head_after, default_branch_moved, preflight_path, secrets_redacted, excluded_paths, host{host_os, host_arch, emulated, cpu_count}, posture`.
+  - `conditions`: `end_signal, reasons, fidelity_flags, interventions, recovered_retries, default_branch_head_before, default_branch_head_after, default_branch_moved, preflight_path, secrets_redacted, excluded_paths, host{host_os, host_arch, emulated, cpu_count}, posture, egress_probe{github, package_index, search}` (copied from Phase 2's `StartReport.egress_probe`), and `lanes` (design-doc L575).
 - **reason enum** (closed): `refused-configuration, incomplete-bundle, format-unknown, transcript-mirror-mismatch, speed-unverified, web-tool, mcp-tool, gh-call, forbidden-ref, infra:usage_limit, infra:auth, infra:api_error, infra:stall, infra:respawn, infra:container_loss, infra:gap, infra:escalation, model-mismatch, effort-mismatch, formula-digest-changed, held-constant:<field>, unclassified-end, interrupted`.
 - **bundle manifest kind**: the fields of File 10.
 - No free text anywhere (design-doc L428). No trial record exists before this phase, so these fields land at the trial kind's current `v`.
@@ -1435,7 +1489,8 @@ def residual(data: bytes, secrets: list[bytes], patterns) -> int
     - a probe per managed-settings key (design-doc L272-274);
     - supervisor identity selection (L325-327);
     - the watchdog without `af up`;
-    - `instance_end.base_commit` present, and `instance_start.sling_digest` = the passed digest.
+    - `instance_end.base_commit` present, and `instance_start.sling_digest` = the passed digest;
+    - the `sudo` removal (design-doc L274-276). The trial runs on the no-sudo L3. If `af` or a formula step fails for lack of `sudo`, S3 re-runs on the `KEEP_SUDO=1` variant with the read-only managed-settings bind (File 11). The record carries `sudo: removed|kept-immutable|fail`. `fail` makes `result: fail`, so no cycle runs: Phase 6's `run` stops with exit 2 when a spike it needs fails (design-doc L609).
   - **S4**: delivery through the stand-in on the local remote. It records which `gh` argv the host itself issues, which decides G1.
   - **Fault-injection spike**: the five modes of File 16.
 - Doctor scrubs the captures mechanically. Free text and record ids are replaced, `session-owner` uuids are replaced, and `privacy.redact` runs. The scrubbed candidates go to `var/spikes/<pin>/fixtures/`. The committed copies live in `tests/fixtures/transcripts/2.1.322/`.
@@ -1466,18 +1521,17 @@ python3 -I -S tests/instrument/fault_proxy.py --listen 0.0.0.0:8080 --upstream h
 - `tests/unit/test_identity.py`: `test_unknown_or_missing_speed_invalidates`, `test_missing_thinking_details_is_unmeasured`, `test_speed_count_uses_responses_not_requests`, `test_instance_records_field_placement`, `test_formula_digest_change_voids`, `test_main_model_mismatch_voids_grader_excluded`, `test_busy_time_on_synthetic_transcript`, `test_volume_and_price_table`, `test_unknown_model_price_is_refusal`, `test_comparable_names_each_held_constant_field`, `test_hold_constant_lists_sixteen_pinned_checks`, `test_host_fields_on_record`, `test_gh_calls_counted_from_bash_tool_use`.
 - `tests/unit/test_end_classifier.py`: `test_precedence_blocking_infra_invalidates`, `test_recovered_retry_and_handoff_counted_not_invalid`, `test_task_escalation_is_graded_outcome`, `test_pr_create_without_instance_end_is_finished`, `test_ceiling_busy_is_finished_censored`, `test_stall_is_invalid`, `test_gap_over_bound_not_finished`, `test_unclassified_end_not_finished`, `test_forbidden_refs_scan_voids`, `test_web_tool_mcp_and_gh_calls_invalidate`, `test_subject_table_covers_af_subjects`, `test_admit_refuses_without_end_class_table`, `test_refused_launch_is_refused_configuration`.
 - `tests/unit/test_monitor.py`: `test_monitor_imports_stdlib_only` (an AST check against `sys.stdlib_module_names`), `test_limit_detection_matches_parsers`, `test_limit_type_session_vs_weekly`, `test_stall_only_after_stall_s`, `test_done_waits_for_grader_processes_with_bounded_grace`, `test_mirror_flags_rewritten_prefix`, `test_status_file_has_no_free_text`.
-- `tests/unit/test_runners.py`: `test_launch_argv_never_accept_window_or_reset`, `test_input_digest_must_be_64_lowercase_hex`, `test_runend_mapping`, `test_collect_seal_then_destroy_order`, `test_mail_read_as_supervisor_and_manager`, `test_exec_env_has_no_af_role`.
+- `tests/unit/test_runners.py`: `test_launch_argv_never_accept_window_or_reset`, `test_input_digest_must_be_64_lowercase_hex`, `test_runend_mapping`, `test_collect_seal_then_destroy_order`, `test_mail_read_as_supervisor_and_manager`, `test_exec_env_has_no_af_role`, `test_posture_b_when_watchdog_does_not_start` (fake runtime: no `af-watchdog` session within 10 s gives `posture = "B"`, a `posture_digest` without the watchdog line and `conditions.posture == "B"`; Risk Registry L761).
 - `tests/unit/test_collect.py`: `test_diff_from_bare_remote_when_worktree_removed`, `test_diff_from_worktree_on_escalation_including_uncommitted`, `test_managed_paths_excluded_tracked_agents_md_kept`, `test_default_branch_moved_from_bare_remote`, `test_injected_secret_is_redacted_in_all_encodings` (asserts no form survives and `secrets_redacted == 3` in the manifest and in `conditions`), `test_residual_secret_is_a_fault`, `test_redaction_covers_every_record_type_and_tool_results`, `test_transcript_mirror_mismatch_invalidates`, `test_incomplete_bundle_invalid`, `test_manifest_hashes_verified_before_sealed`.
 - `tests/unit/test_destroy.py`: `test_destroy_refuses_unsealed_bundle`.
 
 **File 19: container and seed tests** (new)
 - `tests/container/test_trial_run.py`:
   - `test_bundle_has_five_kinds`: one small trial ends sealed and complete with `kinds_present` of size 5. The trial record's `observed` block is non-empty for every field. The runtime lists no container with the trial's label.
-  - `test_fast_mode_forced_off_in_session_env`;
-  - `test_web_tools_denied`;
   - `test_trial_record_carries_af_commit` (design-doc L95);
   - `test_monitor_root_owned_in_l3`: `/opt/evals/monitor.py` has uid 0, and the agent user cannot write `/var/lib/evals-monitor`.
-- `tests/container/test_format_canary.py` (S3): `test_format_canary_key_shapes`, `test_format_canary_subagent_transcript`, `test_format_canary_supervisor_identity`, `test_format_canary_watchdog_without_af_up`, `test_format_canary_instance_record_fields`.
+- `test_fast_mode_forced_off_in_session_env` and `test_web_tools_denied` (design-doc L115, L111) are Phase 2's tests in `tests/container/test_trial_factory.py`. They are extended in place to run on this phase's full trial: the session env check covers every `claude` process the trial starts, and the deny check reads this phase's transcript tree. They are not defined a second time here, so one test carries each name (as Phase 1 and Phase 2 do for `test_af_calls_only_in_runtime_exec`).
+- `tests/container/test_format_canary.py` (S3): `test_format_canary_key_shapes`, `test_format_canary_subagent_transcript`, `test_format_canary_supervisor_identity`, `test_format_canary_watchdog_without_af_up`, `test_format_canary_instance_record_fields`, `test_format_canary_sudo_posture` (the S3 record's `sudo` value is `removed` or `kept-immutable`, and with `kept-immutable` the managed file is a read-only mount the agent user cannot change even with `sudo`).
 - `tests/container/test_delivery.py` (S4): `test_delivery_through_gh_stand_in`. The pushed branch is on the bare remote, the stand-in log holds the `pr create` argv, the transcript's Bash `gh` calls are only `pr create`, and the host-issued `gh` calls are recorded.
 - `tests/container/test_fault_injection.py`:
   - `test_usage_limit_teardown_within_interval`: status `usage_limit`; `limit_type` ∈ {session, weekly}; `detected_at` minus the proxy's injection time ≤ `interval_s`; `tmux ls` as the agent user fails; no nudge record in the transcript.
@@ -1490,7 +1544,7 @@ python3 -I -S tests/instrument/fault_proxy.py --listen 0.0.0.0:8080 --upstream h
 - `tests/container/test_drift.py`:
   - `test_hold_constant_matches_pinned_af_checks`: parses `internal/cmd/telemetry_compare.go` in the pinned clone used for Phase 2's L0 build, with the regex `^\s+compareCheck[A-Za-z]+\s+=\s+"([a-z_]+)"`, and compares the ordered list with `af_checks`.
   - `test_end_class_table_matches_formula`: the subjects of the L3 store copy, read through `end_class_table`, equal the committed table.
-- `tests/seed/test_busy_time.py`: `test_busy_time_matches_private_table` (design-doc L120, L590). It reads `EVALS_PRO_DATA` and is skipped without it.
+- `tests/seed/test_busy_time.py`: `test_busy_time_matches_private_table` (design-doc L120, L590). It reads the private table through `settings.pro_data_dir()` (C-SEED-6) and is skipped when that is unset.
 
 **File 20: `src/evals/settings.py`, `evals.toml`** (modify — created by Phase 1)
 - **values** (M17: set by the phase that first reads them):
@@ -1509,9 +1563,15 @@ RUN chown -R root:root /opt/evals && chmod 0755 /opt/evals && chmod 0644 /opt/ev
  && install -d -o root -g root -m 0700 /var/lib/evals-monitor \
  && python3 -I -S -c "import ast; ast.parse(open('/opt/evals/monitor.py').read())"
 ```
+- **`ARG KEEP_SUDO=0`** in the `l3` stage, for the sudo-kept fallback (File 11). Phase 2's step 5 runs `rm -f /etc/sudoers.d/dev` only when `KEEP_SUDO=0`. The value is an input of the `evals.l3.key` label, and the `KEEP_SUDO=1` variant is built only when S3 needs it.
 
 **File 22: `.github/workflows/ci.yml`** (modify — created by Phase 1)
 - **new job `container-tokenless`** (ubuntu, not a required check): runs `./evals test --tier container`. Tests that spend tokens skip without `EVALS_CLAUDE_TOKEN_FILE`, and the skipped count is printed (synthesis Op 8 NP3, deployment.md A-33). The existing unit lanes on ubuntu and macOS run all new unit tests unchanged.
+
+**File 23: `evals`** (modify — created by Phase 1)
+- Phase 1 mounts `EVALS_PRO_DATA` read-only and leaves each read-write sub-mount to the phase that first writes that subtree (C-SEED-8, design-doc L585). This phase's `collect` writes `raw/` first (private bundles and their `.staging/`; later Phase 4's harness cwds and Phase 5's `raw/build/`). Phase 5 adds the `items/` sub-mount.
+- When `EVALS_PRO_DATA` is set, the shim runs `mkdir -p "$EVALS_PRO_DATA/raw"` first, so the runtime never creates a root-owned directory. It then adds `-v "$EVALS_PRO_DATA/raw:/run/evals/pro-data/raw:rw"`. In the final argv this comes after the read-only parent mount. The shim builds argv by prepending with `set --`, so the line sits above the parent's line in the script.
+- `tests/shim/test_shim.py` gains `test_pro_data_raw_submounted_read_write`. With the stub runtime it asserts that argv holds the read-only parent mount and then this read-write sub-mount, and that the `raw` directory exists before the runtime is called.
 
 ### Acceptance Criteria
 ```bash
@@ -1539,8 +1599,10 @@ for k in test_collect test_destroy_refuses_unsealed_bundle; do ./evals test --ti
 python3 -I -S -c "import json,glob;h=json.load(open('src/evals/data/hold-constant.json'));m=json.load(open('src/evals/data/af-managed-paths.json'));e=json.load(open('src/evals/data/end-classes.json'));print(len(h['af_checks']),h['af_pin'],'.agentfactory/' in m['always_excluded'],'todos/fable-implement/' in m['always_excluded'],len(e['tables']),len(glob.glob('prices/*.json'))>0)"
 # Expected: 16 54e6f114fd54ee3555d34593c11331fd14f6208d True True 1 True
 
-# 7. Monitor copied into the L3 stage (M7)
+# 7. Monitor copied into the L3 stage (M7); the shim mounts the pro-data raw/ subtree read-write for private bundles (File 23)
 grep -cE '^COPY .*src/evals/monitor\.py' docker/factory.Dockerfile
+# Expected: 1
+./evals test --tier shim -k test_pro_data_raw_submounted_read_write 2>&1 | tail -1 | grep -cE '^tier=shim ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 1
 
 # 8. [container tier — needs B1, B2] One small trial: sealed, complete bundle of five kinds, observed block filled, factory gone (phase AC 1, AC-5.5, AC-6.2)
@@ -1682,7 +1744,7 @@ Blockers gating container-tier ACs: B1 (AC 11, 12) and B2 (AC 12 only). B1 is a 
 Layering:
 - Layer 3. It imports only `settings`, `schema`, `runtime`, `store`, `identity` and `items` (layers 0-2, design-doc L292-295).
 - It never imports `swebench`, `runners`, `collect`, `constructor`, `rules`, `cycle` or any network module. The harness is run only as a subprocess (M9).
-- It reads the sealed bundle through `store`'s bundle reader, because `collect` is layer 4.
+- It reads `delivered/diff.patch` from the sealed bundle through `store.read_member` (File 13), because `collect` is layer 4. Phase 2's `store` has no bundle reader.
 
 Registry (D24 resolved as a module with a registry dict):
 - `implementing = ImplementingGrader()`.
@@ -1703,12 +1765,12 @@ Run id (D5, design-doc L838):
 
 Harness call:
 - Fill the `grader_harness_cmd` argv template from settings with `{dataset}`, `{predictions}`, `{run_id}`, `{instance_id}` and `{timeout_s}`.
-- Run it with cwd `var/grade/<cycle>/<run_id>/`. For private items, use the store's raw-root resolver under `$EVALS_PRO_DATA` (phase-6.md G16).
-- Pass a minimal env: `PATH`, `HOME`, `HF_HOME=<cwd-root>/var/cache/hf` and `DOCKER_HOST` only. No `ANTHROPIC_*`, no `EVALS_*_TOKEN_FILE` (G4; design-doc L849).
+- Run it with cwd `<root>/var/grade/<cycle>/<run_id>/`. For a private item the cwd is `<pro>/raw/grade/<cycle>/<run_id>/`, where `<pro>` is `settings.pro_data_dir()` (Phase 1's one reader of `EVALS_PRO_DATA`; phase-6.md G16).
+- Pass a minimal env: `PATH`, `HOME`, `HF_HOME=<root>/var/cache/hf` and `DOCKER_HOST` only. No `ANTHROPIC_*`, no `EVALS_*_TOKEN_FILE` (G4; design-doc L849).
 - Write `predictions.jsonl` (one row: `instance_id`, `model_name_or_path="evals"`, `model_patch`) and `dataset.jsonl` (the one fetched row) into that cwd. The local dataset file pins the revision (G11).
 - Apply an outer subprocess timeout of `timeout_s + 300`. A kill is grade error `harness_timeout`.
 - Read outputs at `grader_harness_logs` (template, default `logs/run_evaluation/{run_id}/{model}/{instance_id}`) and the summary `<model>.<run_id>.json`.
-- Archive the cwd to `var/raw/<cycle>/<trial_id>.grade-<n>.tar.xz` (data.md L158-160), then delete the cwd.
+- Archive the cwd to `<raw>/<cycle>/<trial_id>.grade-<n>.tar.xz` (data.md L158-160) through Phase 2's `store.publish_file` (no-clobber publish), then delete the cwd. `<raw>` is the `EVALS_RAW_DIR` setting (Phase 1, default `<checkout>/var/raw`), or `<pro>/raw` for a private item.
 
 Outcome mapping (`map_outcome`, design-doc L363-367; D3, D4, G5, D19):
 
@@ -1730,14 +1792,16 @@ Outcome mapping (`map_outcome`, design-doc L363-367; D3, D4, G5, D19):
 - G8: the share is `null` with reason `no_test_status` when `tests_status` is absent.
 - Quality also carries the per-group result `groups.fail_to_pass` and `groups.pass_to_pass` (`pass|fail|null`) for AC-5.1 (i).
 
-`grade_timeout_s(item, settings)` (M10):
-- Returns `grade_timeout_fallback_s` (1800, the harness default per codebase-snapshot.md L1126) while the item has no `reference_run_s`.
+`grade_timeout_s(item, settings, reference_run_s=None)` (M10):
+- Returns `grade_timeout_fallback_s` (1800, the harness default per codebase-snapshot.md L1126) while `reference_run_s` is `None`.
 - Otherwise returns `ceil(grade_timeout_factor × reference_run_s)`.
-- Phase 5 records `reference_run_s` at admission. The value used is stored as `grader.timeout_s`.
+- Phase 5 records `reference_run_s` on the item's `env=grader` validation event, not on the item record, because records are never rewritten. Phase 5 then passes the value from the latest such event. The value used is stored as `grader.timeout_s`.
 
 C2 (`c2`, design-doc L369-378; D2, D14-D17, G12, G13, G19, G20):
 - Rebuild the final tree as the start tree plus the full collected diff.
 - Recompute hunks with the control container's git, never the grading image's, using `C2_DIFF_ARGS` and `GIT_ENV` (below).
+  - `GIT_ENV` is merged over the inherited environment after `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_*`/`GIT_CONFIG_VALUE_*` are removed, because that is how an af session and the shim inject config (Phase 1 `tests/unit/gitenv.py`).
+  - C2 works only on tree copies it made itself, so it needs no `safe.directory` entry.
 - Classify each hunk's file as test (item test-file patterns), code (item `code_file_patterns`) or other. Mode-only, binary, symlink and submodule changes are `not_applicable`.
 - Proposed reading (for human outline review), D16: whitespace-only hunks, and comment-only hunks (by the runner row's `line_comment` prefixes), are `not_applicable` and counted apart.
 - Selection (proposed reading, D14): the selection unit is the test files the agent added or edited. For Go it is their packages, carrying the item's `-tags` and markers. The argv comes from the item's per-repository test command plus the runner row's `select` form.
@@ -1791,6 +1855,7 @@ History check functions (D21):
 `quality_for(grades)` (M3; proposed reading, for human outline review):
 - `quality` lives on the grade record (design-doc L562, L569-578).
 - A reader takes the latest grade whose `outcome != "grade_error"`, or `None`.
+- Phase 3's `hold-constant.json` names the project fields `grade.harness_version`, `grade.dataset_revision` and `grade.image_digest`. The `Observed` that `cycle` passes to `identity.comparable` (Phase 6) carries, under `grade`, the `grader` block of the grade `quality_for` selects, so every `grade.*` path resolves to this record's `grader.*` field of the same name.
 
 Sketch:
 ```python
@@ -1824,6 +1889,7 @@ Grade record body (validated by `schema`; every string is an enum, digest, id or
              "over_cap": false},
  "archive": {"sha256": "...", "bytes": 0}, "graded_at": "<RFC3339 Z>"}
 ```
+- Field kinds under Phase 2's `schema.validate`: `grader.image_platform` is an enum (`linux/amd64|linux/arm64`), not an id, because the id pattern rejects `/`. `grader.host_os` (`linux|darwin`) and `grader.host_arch` (`x86_64|aarch64|arm64`, as in Phase 5's validation event) are enums too. `harness_version` and `dataset_revision` are ids.
 
 **File 2: `src/evals/data/runner-failures.json`** (new)
 - `{"v": 1, "runners": {...}}` with the rows `django-runtests`, `go-test`, `node-test`, `pytest` and `python-unittest`. Each row has `origin`, `versions_checked`, `verified_in_image: false`, `select`, `line_comment` and the four classifiers `assertion`, `build_or_collection`, `no_tests_ran` and `infrastructure`. Each classifier is exit codes plus line regexes.
@@ -1852,20 +1918,20 @@ Uses stdlib `unittest`. Scratch dirs go under the checkout's git-ignored `var/`,
 - `test_grade_timeout_falls_back_to_1800`
 - `test_c2_four_way_result`: on the DD L977 fixture it asserts `pinned=1`, `not_evaluable=1`, evaluable = 2, `share=0.5`, plus one classification per runner row from fixture outputs.
 - `test_c2_undefined_cases`
-- `test_c2_diff_args_fixed`: a hostile `GIT_CONFIG_GLOBAL` setting `diff.algorithm=patience`, `diff.renames=false` and `diff.interHunkContext=10` leaves the hunk count unchanged.
+- `test_c2_diff_args_fixed`: a hostile `GIT_CONFIG_GLOBAL` setting `diff.algorithm=patience`, `diff.renames=false` and `diff.interHunkContext=10` leaves the hunk count unchanged. So do the same keys injected through `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_n`/`GIT_CONFIG_VALUE_n`.
 - `test_c3_partitions`
 - `test_c2_c3_over_commit_pair`
 - `test_trial_record_quality_block`: the grade record validates against `schema` and carries `quality.{c1,groups,f2p_share,c2,c3,over_cap}`; `quality_for` skips `grade_error` grades.
 - `test_validate_uses_start_probe_patch`
-- `test_harness_runs_under_var_with_minimal_env`: no `logs/` at the checkout root, and no token variable in the child env.
+- `test_harness_runs_under_var_with_minimal_env`: no `logs/` at the checkout root, and no token variable in the child env. The test reads the stub's `stub-env.txt` from the grade archive.
 - `test_grade_record_carries_grader_arch`
 - `test_runner_table_rows_complete`
 
 **File 4: `tests/fixtures/graders/`** (new; synthetic only, nothing copied from dataset rows, G26)
 - `bin/swebench-stub`: an executable stdlib-Python script.
-  - Accepts the template's flags (`-d -p -id -i -t --max_workers`).
-  - Picks its scenario from env `STUB_PLAN` (for example `g1=timeout,g2=resolved`), keyed on the `.g<n>.` run-id segment.
-  - Writes `report.json` (resolved or unresolved only), `run_instance.log` with the matching marker, and the summary file in its cwd.
+  - Accepts the template's flags (`-d -p -id -i -t --max_workers`) plus `--plan`.
+  - Picks its scenario from its `--plan` argument (for example `--plan g1=timeout,g2=resolved`), keyed on the `.g<n>.` run-id segment. The test's `grader_harness_cmd` template carries that argument. The plan never comes from the environment, because graders pass the harness only `PATH`, `HOME`, `HF_HOME` and `DOCKER_HOST`.
+  - Writes `report.json` (resolved or unresolved only), `run_instance.log` with the matching marker, and the summary file in its cwd. It also writes `stub-env.txt`, which holds the names of its environment variables, one per line and never their values.
   - The `hang` scenario sleeps past the outer timeout.
 - `collision/`: a `test_patch.diff` that adds `tests/test_new.py` and edits `tests/test_old.py`, and an `agent.diff` that creates `tests/test_new.py`, edits `tests/test_old.py` and `src/mod.py`, renames into a test-patch path, and carries a quoted path and a binary block.
 - `c2_project/`: a stdlib-unittest project (`calc.py`, `test_calc.py`) as a start tree plus an `agent.diff` with three code hunks:
@@ -1883,12 +1949,12 @@ Uses stdlib `unittest`. Scratch dirs go under the checkout's git-ignored `var/`,
   - Uses a Verified row whose `test_patch` holds `new file mode`. `django__django-11141` is the INFERRED candidate (G18), so the test asserts the property before using it.
   - The synthetic agent diff is the reference fix plus a different file at that new test path.
   - Expected: resolved, with the held-back F2P tests present in `tests_status`.
-- `test_s7_c2_runs_in_instance_image`: C2 over a synthetic one-hunk change in the instance image through `runtime.run_once`.
+- `test_s7_c2_runs_in_instance_image`: C2 over a synthetic one-hunk change in the `django__django-11141` instance image (runner row `django-runtests`) through `runtime.run_once`. It is not run in the sympy image, because sympy's `bin/test` has no runner row (File 2).
 
 **File 6: `docker/control.Dockerfile`** (modify; created by Phase 1) (M9, D26)
 - Add `python3-venv` and create `/opt/swebench` with `python3 -m venv`. Phase 1's interpreter stays stdlib-only and PEP 668-clean.
-- `COPY docker/control/swebench-requirements.txt`, then `/opt/swebench/bin/pip install --require-hashes --no-deps -r` it.
-- Add the docker `buildx` plugin, version-pinned and sha256-checked per `TARGETARCH`, beside the docker CLI Phase 1 installs. Install the CLI here the same way if Phase 1 did not.
+- `COPY control/swebench-requirements.txt /opt/swebench/requirements.txt`, then `/opt/swebench/bin/pip install --require-hashes --no-deps -r` it. The path is relative to the build context, which is `docker/` (Phase 1's shim runs `build … -f docker/control.Dockerfile docker/`).
+- Add the docker `buildx` plugin, version-pinned and sha256-checked per `TARGETARCH`, beside the docker CLI Phase 1 installs. Install the CLI here the same way if Phase 1 did not. If Phase 2's S1 `l0-needs-buildkit` trigger already moved the buildx lines into Phase 2 (phase-2.md File 10), this phase only verifies them and adds no second copy.
 - `ENV HF_HOME` must not point outside `var/`. Graders set it per call.
 - `evals` never imports `swebench`; it calls only `/opt/swebench/bin/python` as a subprocess.
 
@@ -1898,11 +1964,12 @@ Uses stdlib `unittest`. Scratch dirs go under the checkout's git-ignored `var/`,
 
 **File 8: `evals.toml`** (modify; created by Phase 1)
 - Set the values below (M17: the phase that first reads a name sets its value).
-- `c2_pass_threshold = 1.0`. This is the Q6 reading "Every evaluable code hunk pinned", design-doc L724.
+- `c2_pass_threshold = 1.0` is already in `evals.toml` from Phase 2 (its File 17; the Q6 reading "Every evaluable code hunk pinned", design-doc L724). Do not add it again, because a repeated TOML key is a parse error (`tomllib`: "Cannot overwrite a value").
+- Add top-level keys above every `[table]` header, because TOML assigns a key written below a header to that table.
 
 | Key | Value |
 |---|---|
-| `c2_pass_threshold` | `1.0` |
+| `c2_pass_threshold` | `1.0` (Phase 2's line, unchanged) |
 | `c2_green_runs` | `3` |
 | `c2_infra_retries` | `1` |
 | `c2_time_cap_s` | `3600` (proposed) |
@@ -1915,12 +1982,14 @@ Uses stdlib `unittest`. Scratch dirs go under the checkout's git-ignored `var/`,
 
 **File 9: `src/evals/settings.py`** (modify; created by Phase 1)
 - Register the new names with types: `c2_green_runs`, `c2_infra_retries`, `c2_time_cap_s`, `grade_timeout_fallback_s`, `grade_timeout_factor`, `grade_error_retries`, `grade_repeat_bound`, `grader_harness_cmd` (list of str) and `grader_harness_logs`.
+- `grader_harness_cmd` has type `list[str]`, which extends Phase 1's `Setting.type` (`int | float | str | Path`). Its env override `EVALS_GRADER_HARNESS_CMD` is parsed as a JSON array of strings; any other value is Phase 1's unparsable-value refusal (exit 2).
 - `c2_pass_threshold` is already registered by Phase 1 (M17).
 
 **File 10: `src/evals/schema.py`** (modify; created by Phase 2)
 - Finalize the `grade` kind fields shown above, bump `SCHEMA_VERSION`, and add the enums for `outcome`, `reason`, `c1`, `c2.status` and `f2p_reason`.
 - Add `code_file_patterns` and `runner` to the item `grader` block (data.md L181-182 lacks them; phase-5.md "Exact paths").
-- `reference_run_s` is optional here; Phase 5 fills it.
+- `reference_run_s` is not an item field. Phase 5 adds it to the `validation` event.
+- Extend the `spike` kind (Phase 2's `{v, kind, id, pin, …, result, checks}`) with the optional S7 fields `c1`, `grader` (the grade record's `grader` block) and `observed` (enums, booleans and paths only).
 
 **File 11: `src/evals/runtime.py`** (modify; created by Phase 2)
 - Add `run_once(image, argv, *, network="none", copy_in, workdir, timeout_s) -> RunResult(exit_code, output, timed_out)` if absent. It creates the container, copies the tree in, runs, and removes the container.
@@ -1939,6 +2008,12 @@ Spike S7 under `--deep`, written to `var/spikes/<pin>/S7.json` through Phase 2's
 - Record what was observed: the output layout found, the summary keys, whether `--report-dir` exists in `--help`, the `eval_type` values and the `fail_only` branch in the installed `grading.py` (D7, D13), and the `Reset Failed`/`Tests Errored` classes (G5).
 - On aarch64 with no amd64 emulation, S7 records `fail` with reason `no_amd64_emulation` and prints the remedy line (D12).
 
+**File 13: `src/evals/store.py`** (modify; created by Phase 2)
+- Add `read_member(archive: Path, member: str, manifest: BundleManifest) -> bytes`. It refuses an archive whose manifest is not `sealed`, and a member whose sha256 differs from the manifest entry. `graders` reads `delivered/diff.patch` through it.
+
+**File 14: `evals`** (modify; created by Phase 1)
+- The control-image rebuild key must cover the new lock file: `key=$(cat "$ROOT/docker/control.Dockerfile" "$ROOT/docker/control/swebench-requirements.txt" | cksum | awk '{print $1"-"$2}')`. Otherwise an edit to the lock never rebuilds the image.
+
 Scope moves:
 - In this phase: M9 (File 6), M10 (`grade_timeout_s`), M11 (`over_cap_outcome` only).
 - Moved to Phase 5:
@@ -1952,8 +2027,8 @@ Scope moves:
 
 ### Acceptance Criteria
 ```bash
-# 1. The whole graders unit module passes (prediction builder, mapping, run ids, f2p_share, timeout fallback, C2, C3, validate, grade record)
-./evals test --tier unit -k test_graders 2>&1 | tail -1 | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
+# 1. The whole graders unit module passes (prediction builder, mapping, run ids, f2p_share, timeout fallback, C2, C3, validate, grade record); the trailing dot selects module tests.unit.test_graders only, not Phase 9's test_graders_* modules
+./evals test --tier unit -k test_graders. 2>&1 | tail -1 | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 1
 
 # 2. AC-3.2 (i): graders contain no model call (AST import scan, no provider strings, no socket during a stub grade)
@@ -2009,8 +2084,8 @@ EOF
 ./evals test --tier container -k test_s7_ 2>&1 | tail -1 | grep -cE '^tier=container ran=([3-9]|[1-9][0-9]+) failed=0 skipped=0$'
 # Expected: 1
 
-# 12. [container tier — needs B1, B2] spike S7 on the operator's host writes its per-pin record: pass, C1 pass, amd64 image, harness 5.0.2, emulated exactly when the host is not x86_64
-./evals doctor --deep >/dev/null 2>&1; python3 -I -S -c "import json,glob; r=json.load(open(sorted(glob.glob('var/spikes/*/S7.json'))[-1])); g=r['grader']; print(r['result'], r['c1'], g['image_platform'], g['harness_version'], g['emulated'] == (g['host_arch'] != 'x86_64'))"
+# 12. [container tier — needs B1, B2] spike S7 on the operator's host writes its record for the current pin (agentfactory.pin commit=): pass, C1 pass, amd64 image, harness 5.0.2, emulated exactly when the host is not x86_64. doctor's own exit code is not the assertion (another spike may fail), so it is ignored
+./evals doctor --deep </dev/null >/dev/null 2>&1 || true; pin=$(sed -n 's/^commit=//p' agentfactory.pin); python3 -I -S -c "import json,sys; r=json.load(open(sys.argv[1])); g=r['grader']; print(r['result'], r['c1'], g['image_platform'], g['harness_version'], g['emulated'] == (g['host_arch'] != 'x86_64'))" "var/spikes/$pin/S7.json"
 # Expected: pass pass linux/amd64 5.0.2 True
 ```
 
@@ -2038,7 +2113,7 @@ EOF
 - **Layer rule.** `graders` (layer 3) cannot import `rules` (same layer), `collect` or `runners` (layer 4) (design-doc L288-299). So `over_cap_outcome` takes `blocking_cause` as an argument, and the diff is read through `store`.
 - **Fixtures must be synthetic.** SWE-bench Verified declares no licence (codebase-snapshot.md L1139; phase-5.md G26). Real rows are fetched at test or spike time into `var/` only.
 - **Collision count and candidate.** The count of 17 collision items is from C10 L18 and L122. `django__django-11141` as one of them is INFERRED (phase-5.md G18), so the container test asserts the `new file mode` property before using it.
-- **The design does not define where `quality` lives.** The AC-5.1 row (design-doc L119) says "trial record", but the trial block list (design-doc L569-578) has none and `grade` is its own record (design-doc L562) (phase-5.md D10; phase-3.md D2). Proposed reading (for human outline review): M3, grade record plus `quality_for`. The design-fixed test name is kept.
+- **The design does not define where `quality` lives.** The AC-5.1 row (design-doc L119) says "trial record", but the trial block list (design-doc L569-578) has none and `grade` is its own record (design-doc L562) (phase-5.md D10; phase-3.md D2). Proposed reading (for human outline review): M3, grade record plus `quality_for`. The design-fixed test name `test_trial_record_quality_block` (design-doc L119) is kept and AC 8 selects it. Phase 2's M3 bullet renames it `test_grade_record_quality_block`; that rename is not taken here.
 - **No `regrade` command.** The interface has none (design-doc L514-525), although integration.md and gap 18 rely on regrading (phase-5.md G21). Here a re-grade happens inside `grade_and_record` and, in Phase 6, on reconcile of `collected` attempts.
 - **`-I` drops `PYTHONPATH`.** `PYTHONPATH=src python3 -I -S` does not put `src` on `sys.path`: measured in this worktree, `sys.path` is only the three `/usr/lib/python3.12` entries. Phase 1's `./evals test` runner must insert `src` itself, so the ACs above go through `./evals test` and read files only otherwise.
 
@@ -2114,15 +2189,18 @@ Blockers gating container-tier ACs: B1 (container runtime reachable from the fac
 ### Required Changes
 Scope moves that land here: M5, M8, M11, M12, M13 (see synthesis Op 1). Moved OUT of design phase 6: the placeholder L3 belongs to Phase 2 (M5). Creating `af-managed-paths.json` and its drift test against the pin belongs to Phase 3 (M8). The `over_cap` grading function belongs to Phase 4 (M11). The sealed stage itself belongs to Phase 6 (design phase 7, design-doc L1001). The set report listing language, size and tooling (`test_set_report_lists_language_size_tooling`, AC-3.5 iii) belongs to Phase 6's `report`. The retirement rule "every configuration passes in the same time" (AC-8.5) belongs to Phase 7. Wiring the date rule into the manifest's model rows belongs to Phase 7 (M1).
 
+In the Python files below, every `$EVALS_PRO_DATA/…` path is resolved through Phase 1's `settings.pro_data_dir()`. The literal name stays in `src/evals/settings.py` only, which Phase 1's AC 5 grep checks; the shell shim (File 17) reads the variable directly.
+
 **File 1: `src/evals/items.py`** (modify — created by Phase 2)
-- **Item schema checks**: the item schema carries the required fields of data.md L174-185 plus the design-doc additions. These are `source{kind ∈ public-set|other-repository|agentfactory-history, dataset, revision, instance_id | repository, issue, fix_commit, test_origin, history_outcome ∈ none|wrong|reworked|discarded, content_hashes{…sha256}}`, `repo_id`, `language`, `repo_size_class`, `test_tooling`, `start{base_commit, start_tree}`, `env_id`, `task_digest` (the digest of the scrubbed text, never an issue URL: phase-6.md D4), `grader{type, fail_to_pass, pass_to_pass, test_file_patterns, test_command, reference_fix}`, `forbidden_refs`, `dates{issue_created, fix_merged, first_public}`, and `item_kind ∈ quality|speed`. It drops the per-agent `caps` field of data.md L182-183, because the cap is computed per (agent, item): phase-6.md D1. Every value is an enum, digest, id or RFC3339 timestamp (no free text, C-SEED-4). `first_public` may be the sentinel `"not-yet-public"`.
+- **Item schema checks**: the item schema carries the required fields of data.md L174-185 plus the design-doc additions. These are `v`, `kind: "item"`, `item_id`, `agent_kind`, `source{kind ∈ public-set|other-repository|agentfactory-history, dataset, revision, instance_id | repository, issue, fix_commit, test_origin, history_outcome ∈ none|wrong|reworked|discarded, content_hashes{…sha256}}`, `repo_id`, `language`, `repo_size_class`, `test_tooling`, `start{base_commit, start_tree}`, `env_id`, `task_digest` (the digest of the scrubbed text, never an issue URL: phase-6.md D4), `grader{type, fail_to_pass, pass_to_pass, test_file_patterns, code_file_patterns, runner, test_command, reference_fix}` (`code_file_patterns` and `runner` are the fields Phase 4 adds to the schema; `runner` is a `runner-failures.json` key equal to the env recipe's `runner`), `forbidden_refs`, `dates{issue_created, fix_merged, first_public}`, and `item_kind ∈ quality|speed`. It drops the per-agent `caps` field of data.md L182-183, because the cap is computed per (agent, item): phase-6.md D1. Every value is an enum, digest, id or RFC3339 timestamp (no free text, C-SEED-4). `first_public` may be the sentinel `"not-yet-public"`.
 - **Cap**: add `N_FULL_STEPS`, `cap_s` and `cap_for` (design-doc L389-393). `cap_for` returns the cap with each input's origin (`seed` | `default` | `measured`) for the admission event:
 ```python
 N_FULL_STEPS = {"fable-implement": ("preflight-tests", "phase-7-verify-wide-sideways", "run-tests")}
 def cap_s(*, floor_s: float, n_full: int, suite_s: float, margin: float) -> int:
     return math.ceil(floor_s + n_full * suite_s * margin)      # cap_s(1500, 3, 120, 1.5) == 2040
-def cap_for(agent: str, item: Item, settings: Settings) -> CapSpec: ...   # floor from cap_floor_s[agent]
+def cap_for(agent: str, item: Item, events: list[Event], settings: Settings) -> CapSpec: ...   # floor from cap_floor_s[agent]
 ```
+- S is not an item field (records are never rewritten; Phase 2 leaves it optional on the item until this phase). `cap_for` takes S from the `suite_s` of the item's latest passing `env=l2` validation event in `events` (`items.load_events`), with origin `measured`.
 - **Static admission checks** (pure functions; tables are passed in, never read from disk here):
   - `managed_path_collisions(tracked_paths, patch_paths, managed)` → reason `managed-path-collision`. It fires when the reference fix or the test patch touches a managed path, or when the start tree tracks `.agentfactory/`, `.runtime`, or `todos/fable-implement/`. A tracked `.claude/skills` gets the label `claude-skills-merge` instead of a refusal (phase-6.md G1, G3).
   - `factory_root_shadow(tracked_paths)` → reason `factory-root-shadow` when the start tree has a top-level `py/__init__.py` or `py.py` (phase-6.md G2).
@@ -2131,7 +2209,8 @@ def cap_for(agent: str, item: Item, settings: Settings) -> CapSpec: ...   # floo
 MODE_UNSAFE = (re.compile(r"/pull/"), re.compile(r"/issues/"), re.compile(r"github\.com", re.I))
 PATH_LIKE = re.compile(r"\A\s*\S+\.(md|txt|rst)\s*\Z")   # formula's "problem file path" branch ($S L149)
 ```
-- **Failure kinds**: `classify_f2p(start_results, runner_table) -> dict[test_ref, kind]` with kind ∈ `assertion|build_or_collection|no_tests_ran|infrastructure`. It reads the Phase 4 `runner-failures.json` row named by the item's runner. `labels()` adds `interface-coupled` when any fail-to-pass test's kind is `build_or_collection` (design-doc L386-388, gap 17). It adds `known-failing` when the green runs left a known-failing list.
+  - `runner_row_missing(item, runner_table)` gives reason `no-runner-row` when `grader.runner` is not a key of Phase 4's `runner-failures.json`. A language is admitted only once its runner has a row (design-doc L377-378, L749).
+- **Failure kinds**: `classify_f2p(start_results, runner_table) -> dict[test_ref, kind]` with kind ∈ `assertion|build_or_collection|no_tests_ran|infrastructure`. It reads the Phase 4 `runner-failures.json` row named by the item's runner. `labels()` adds `interface-coupled` when any fail-to-pass test's kind is `build_or_collection` (design-doc L386-388, gap 17). It adds `known-failing` when the green runs left a known-failing list. It adds `unpiloted` to a sealed item admitted without a pilot (Gotchas, "Sealed items cannot be piloted"); Phase 9's `item list --json` reads this label.
 - **Pilot rule**: `pilot_outcome(b, c, same_time_s) -> ("keep", None) | ("drop", "both-fail" | "both-pass-same-time")`. The item is dropped when both runs fail, or when both pass and `abs(b.busy_ms - c.busy_ms)/1000 < same_time_s` (data.md L189-193).
 - **Admission**: `admission(item, events, split, noise) -> Admission{state ∈ candidate|refused|validated|admitted|dropped|retired, reason, labels, cap}`. It is computed only from events (data.md L187). `admitted` requires all of the following:
   - the latest `validation` events for `env=grader` and `env=l2` are both `pass`;
@@ -2147,14 +2226,17 @@ PATH_LIKE = re.compile(r"\A\s*\S+\.(md|txt|rst)\s*\Z")   # formula's "problem fi
 {"v":1,"kind":"split","agent_kind":"implementing","tuning":["it-…"],"held_out":["it-…"],
  "held_out_repos":["repo-…"],"sealed":["it-…"]}
 ```
-- **Ids**: a public item id is `it-` + 16 hex of sha256(canonical source reference). A private item id is random, with its mapping kept in `$EVALS_PRO_DATA/items/id-map.json` (gap 30; an unkeyed digest of a low-entropy id is reversible, design-doc L711).
-- Layer rule: `items` imports `schema` and `store` only.
+- **Ids**: a public item id is `it-` + 16 hex of sha256(canonical source reference). A private item id is random but has the same `it-<16 hex>` shape (`secrets.token_hex(8)`), so it is indistinguishable from a public id and fits Phase 4's run-id pattern. Its mapping is kept in `$EVALS_PRO_DATA/items/id-map.json` (gap 30; an unkeyed digest of a low-entropy id is reversible, design-doc L711).
+- Layer rule: `items` keeps Phase 2's imports (`schema`, `store`, `settings`) and adds none; it never imports `configs`, `graders` or any module of layer 3 or above.
 
 **File 2: `src/evals/item_ops.py`** (new; layer 5. It imports `settings`, `schema`, `store`, `runtime`, `items`, `configs`, `identity`, `constructor`, `graders`, `runners`, `collect`. It never imports `cycle` or `doctor`, per design-doc L288-299.)
 - `validate(ids) -> list[ValidationResult]`, per item, in the control container:
   - **(a) Fetch and hash.** Fetch the source at its pinned reference into the control container. Compute the content hashes and compare them with `source.content_hashes`. A mismatch fails with `hash-mismatch`. A vanished source writes a `retirement` event with `source-vanished`.
-  - **(b) Static checks.** Run them over `git ls-tree -r --name-only <base_commit>` and the patch paths, with the managed table from `src/evals/data/af-managed-paths.json`.
-  - **(c) Grader environment.** Call `graders.validate(item)` (Phase 4): the reference passes in the grader's image. The start-fails half runs the item's test command directly in the grading image with only the test patch applied, through `runtime`. This is the same direct-run path as C2's precondition, because the harness CLI drops empty predictions (phase-5.md D23). Record `reference_run_s`. The harness cwd is `var/grade/…` for public items and `$EVALS_PRO_DATA/raw/grade/…` for private items (phase-6.md G16).
+  - **(b) Static checks.** Run them over `git ls-tree -r --name-only <base_commit>` and the patch paths. The managed table comes from `src/evals/data/af-managed-paths.json` and the runner table from `src/evals/data/runner-failures.json`.
+  - **(c) Grader environment.** Call `graders.implementing.validate(item, row, settings=…, host=…)` (Phase 4). The reference `patch` must be resolved. Phase 4's start-state probe prediction (the one-line `.evals-start-probe` file) must be unresolved with every F2P test failing. Both run through the harness in the grader's image; the probe exists because the harness CLI drops empty predictions (phase-5.md D23).
+    - Record the reference run's wall seconds as `reference_run_s` on this validation event.
+    - Compare `start.start_tree` with `git rev-parse <base_commit>^{tree}` run in the grading image through `runtime.run_once`. A difference fails with `start-tree-mismatch`: otherwise the harness's fuzzy apply turns a deterministic mismatch into the agent's failure (Phase 4 Gotchas, phase-5.md G6; moved here by Phase 4).
+    - The harness cwd is `var/grade/…` for public items and `$EVALS_PRO_DATA/raw/grade/…` for private items (phase-6.md G16).
   - **(d) L2 environment.** Build L2 for `env_id` and the item L3 through `constructor` (File 6). Start a container from the item L3 on the trial internal network behind the Phase 2 egress proxy, which allows provider hosts only (phase-6.md D5). Working as the agent user, inside an af-style worktree created with `git worktree add <factoryRoot>/.agentfactory/worktrees/wt-validate` (phase-6.md G7, G22):
     - apply the test patch → the F2P tests fail; classify their failure kinds;
     - apply the reference fix → F2P and P2P pass;
@@ -2164,29 +2246,29 @@ PATH_LIKE = re.compile(r"\A\s*\S+\.(md|txt|rst)\s*\Z")   # formula's "problem fi
     A test failing in every run becomes the known-failing list and its label. A test failing in only some runs gives reason `flaky-suite`. Any failing run while the proxy log shows a refused request in that window gives reason `egress` (design-doc L993).
   - **(e) Events.** Write one `validation` event per environment, then an `admission` event whenever the computed state changes. Example validation event:
 ```json
-{"v":1,"kind":"event","event":"validation","event_id":"ev-…","item_id":"it-…","env":"grader|l2",
- "result":"pass|fail","reason":"none|egress|hash-mismatch|managed-path-collision|factory-root-shadow|task-text-mode-unsafe|flaky-suite|start-passes|reference-fails|no-s8",
- "hashes_match":true,"egress_policy_id":"sha256:…","image_digest":"sha256:…","host_arch":"amd64|arm64",
+{"v":1,"kind":"event","event":"validation","event_id":"<yyyymmddthhmmssz>-<8 hex>","item_id":"it-…","env":"grader|l2",
+ "result":"pass|fail","reason":"none|egress|hash-mismatch|managed-path-collision|factory-root-shadow|task-text-mode-unsafe|no-runner-row|start-tree-mismatch|flaky-suite|start-passes|reference-fails|no-s8",
+ "hashes_match":true,"egress_policy_id":"sha256:…","image_digest":"sha256:…","host_arch":"x86_64|aarch64|arm64",
  "emulated":false,"suite_s":0,"suite_runs":3,"known_failing":0,"f2p_kinds":{"<test-ref-digest>":"assertion"},
  "reference_run_s":0,"at":"2026-…Z"}
 ```
   Event files are `items/implementing/events/<event_id>.json`, with unique ids per phase-3.md H21. For private items they go under `$EVALS_PRO_DATA/items/implementing/events/`. Last line per item: `VALIDATE item=<id> grader=<pass|fail|skip> l2=<pass|fail|skip> reason=<enum|none>`. Exit 0 when every requested validation ran and was recorded (pass or fail), 2 when the runtime or preflight is missing, 3 on a harness fault, 64 on a usage error (design-doc L532-534).
 - `pilot(ids, max_trials) -> PilotSummary` (M13; proposed reading for human outline review: the pilot stays in this phase as a hard-count side run rather than moving to Phase 6, phase-6.md G12):
   - Scope: candidates whose latest validation passed and which are not in `split.sealed`. A sealed id is refused with exit 64.
-  - Records: write a `manifest` with `cycle_kind: "pilot"` under `results/pilot-<pilot_id>/`. The configurations are baseline + cheapest, with repeats 1.
+  - Records: write a `manifest` with `cycle_kind: "pilot"` under `results/pilot-<pilot_id>/`. The configurations are baseline + cheapest, with repeats 1. `<pilot_id>` is `<yyyymmddthhmmssz>-<8 hex>` taken when the pilot starts (Phase 2's `<n>` id shape), and the pilot's cycle id is `pilot-<pilot_id>`; Phase 9's refresh pilots use the same name.
   - Order: every item under the baseline first, then every item under the cheapest configuration.
-  - Execution: `runners.af_sling` plus the Phase 3 monitor teardown, with the per-(agent, item) cap from `items.cap_for`. Journal `var/journal/pilot-<pilot_id>.jsonl` through `store.Journal`. Trial and grade records go under `results/pilot-<pilot_id>/`. Bundles go under `var/raw/pilot-<pilot_id>/`, or `$EVALS_PRO_DATA/raw/` for private items.
-  - Stop: at once on a monitor status `usage_limit` or `authentication`, and when `max_trials` attempts have been made. Restart: an attempt journaled `intent` or `launched` without a record is recorded `interrupted` and never adopted. Reconcile and drain are Phase 6.
+  - Execution: Phase 3's `runners.run_trial` (the `af_sling` runner, class `AfSling`) plus its monitor teardown, with the per-(agent, item) cap from `items.cap_for`. This phase passes `cap_s=items.cap_for(...)` through Phase 3's existing keyword `cap_s: int | None = None` (Phase 3 File 9, `runners.run_trial`). It adds no new keyword. `run_trial` passes the value to `AfSling.wait(h, cap_s, stall_s)` and to the monitor's `--cap-s` (with `--ceiling-s` = `cap_s × hard_ceiling_factor`). Phase 6's cycle passes it the same way. Journal `var/journal/pilot-<pilot_id>.jsonl` through `store.Journal`. Trial and grade records go under `results/pilot-<pilot_id>/`. Bundles go under `var/raw/pilot-<pilot_id>/`, or `$EVALS_PRO_DATA/raw/` for private items.
+  - Stop: at once on a monitor status `usage_limit` or `auth` (Phase 3's status values; `RunEnd.reason` `infra:usage_limit` or `infra:auth`), and when `max_trials` attempts have been made. Restart: an attempt journaled `intent` or `launched` without a record is recorded `interrupted` and never adopted. Reconcile and drain are Phase 6.
   - Pilot events: write `pilot` events with `items.pilot_outcome`. `same_time_s` comes from the recorded noise decision when one exists; otherwise it is `pilot_same_time_frac × baseline busy`, with origin `default` in the event (phase-6.md D13).
   - Last line: `PILOT reason=<complete|max_trials|usage_limit|operator|fault> done=<n>/<m>`.
-  - The pilot calls the profile checks of `configs.admit` but not its predictions clause. That clause belongs to cycle manifests (M1), and the pilot has no `predictions/<cycle>.toml`.
-- `list_items() -> Iterator[str]`. One line per item, in this field order: `<item_id> <state> reason=<enum|none> grader=<pass|fail|none> l2=<pass|fail|none> hashes=<match|mismatch|unchecked> provenance=<ok|missing> split=<tuning|held_out|sealed|none> labels=<csv|none>`. The final line is `ITEMS total=<n> admitted=<n>`. It recomputes everything from events and never touches the network.
+  - The pilot calls the profile checks of `configs.admit` but not its predictions clause. That clause belongs to cycle manifests (M1), and the pilot has no `predictions/<cycle>.toml`. Mechanism: `admit(..., predictions_path=None, prediction_hash=None)` skips the `prediction-missing` and `prediction-hash-mismatch` checks; only `item_ops.pilot` passes `None`, and every cycle manifest passes its prediction path.
+- `list_items() -> Iterator[str]`. One line per item, in this field order: `<item_id> <state> reason=<enum|none> grader=<pass|fail|none> l2=<pass|fail|none> hashes=<match|mismatch|unchecked> provenance=<ok|missing> split=<tuning|held_out|sealed|none> labels=<csv|none>`. The final line is `ITEMS total=<n> admitted=<n>`. `state` is `Admission.state`. `grader` and `l2` are the latest `validation` event's `result` for that `env`, or `none` when there is no such event. `split` is `sealed` for an id in `split.sealed`, else `held_out` for an id in `held_out`, else `tuning`, else `none`; a sealed item is also in `held_out`, so it prints `sealed`. It recomputes everything from events and never touches the network.
 - `describe_source(ref) -> dict`, a curation helper. It fills `content_hashes` and `dates`:
   - `issue_created` and `fix_merged` come from the anonymous GitHub API in the control container, which holds no credential (design-doc L547). The SWE-bench `created_at` is treated as `first_public` (pull request opened), not as the issue date (phase-6.md D16, G18).
   - It never writes problem text, patches or test text to a tracked file (gap 19, phase-6.md G21).
 
 **File 3: `src/evals/configs.py`** (modify — created by Phase 2)
-- Add `models_of(config) -> frozenset[str]`, the union of `ANTHROPIC_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL` when set. Add `load_cutoffs()` (reads File 4) and `date_refusals(config, baseline, items, cutoffs) -> list[Refusal]`. Call `date_refusals` inside `admit` over the items carried in `records` (design-doc L395-396, L500). Phase 7 wires the manifest's model rows to it (M1).
+- Add `models_of(config) -> frozenset[str]`, the union of `ANTHROPIC_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL` when set. Add `load_cutoffs()` (reads File 4) and `date_refusals(config, baseline, items, cutoffs) -> list[Refusal]`. `admit` (Phase 2's signature `admit(cfg, *, baseline, registry, predictions_path, prediction_hash)`) gains a keyword `items=()`, and `date_refusals` runs inside it over those items (design-doc L395-396, L500). Phase 7 wires the manifest's model rows to it (M1).
 ```python
 def date_refusals(config, baseline, items, cutoffs):
     ms = models_of(config) | models_of(baseline)
@@ -2197,7 +2279,7 @@ def date_refusals(config, baseline, items, cutoffs):
     return [Refusal("item-not-after-cutoff", i.item_id) for i in items
             if not all(later(i.dates[k], bound) for k in ("issue_created", "fix_merged", "first_public"))]
 ```
-  `later("not-yet-public", bound)` is True (phase-6.md G18).
+  `later("not-yet-public", bound)` is True (phase-6.md G18). The rule refuses only when `models_of(config) != models_of(baseline)`. Its two codes are `unknown-model-cutoff` (value: the model id) and `item-not-after-cutoff` (value: the item id), and Phase 7 wires them into the full `admit` unchanged.
 - Effort validation: `CLAUDE_CODE_EFFORT_LEVEL` must be one of `low, medium, high, xhigh, max`, mirroring the pin's `effortLevels` minus `auto` (phase-6.md "Already exists" 1). `""` is refused, because its effect is unverified (phase-6.md G20).
 
 **File 4: `src/evals/data/model-cutoffs.json`** (new; M12)
@@ -2211,16 +2293,21 @@ def date_refusals(config, baseline, items, cutoffs):
 ```
 
 **File 5: `src/evals/data/af-managed-paths.json`** (modify — created by Phase 3; M8)
-- Phase 3 creates the list for `collect`'s diff exclusion. This phase adds, only where they are absent, a per-entry `admission` policy (`refuse` | `label` | `none`). It also adds two top-level arrays: `tracked_refuse` (`.agentfactory/`, `.runtime`, `todos/fable-implement/`) and `root_shadow` (`py/__init__.py`, `py.py`). Each entry keeps its pin evidence (`install.go:1638-1642`, `worktree.go:56-60`, `worktree.go:567-605`, `lifecycle.go:32-35`, `$S` L801/L863/L1150). The Phase 3 container drift test then covers the new keys too.
+- Phase 3 creates the list for `collect`'s diff exclusion: the string arrays `always_excluded` and `excluded_if_untracked_at_start`, plus the evidence map `sources`. Because its entries are plain strings, this phase adds, only where absent, a top-level map `admission: {<entry>: "refuse" | "label" | "none"}` keyed by the entries of both arrays. Every `always_excluded` entry (`.agentfactory/`, `.runtime`, `todos/fable-implement/`) is `refuse`: Phase 3's array is the tracked-refuse list `managed_path_collisions` reads (phase-3.md File 6), so no second copy is added. `.claude/` is `label` (`claude-skills-merge`). It also adds the top-level array `root_shadow` (`py/__init__.py`, `py.py`). New pin evidence goes into `sources` (`install.go:1638-1642`, `worktree.go:56-60`, `worktree.go:567-605`, `lifecycle.go:32-35`, `$S` L801/L863/L1150). The Phase 3 container drift test then covers the new keys too.
 
 **File 6: `src/evals/constructor.py`** (modify — created by Phase 2; M5)
-- Add `l2_image(env: EnvRecipe, option: "A" | "B") -> ImageRef`. It builds `docker/factory.Dockerfile` target `l2` (or `l2-copy`) from the L1 digest, with named build contexts `env=items/envs/<env_id>` and `warmup=var/build/<env_id>/warmup`. The warm-up tree is the earliest `base_commit` sharing that `env_id` (phase-6.md G8). The cache key is the recipe digest + L1 digest + host arch.
+- Add `l2_image(env: EnvRecipe, option: "A" | "B") -> ImageRef`. It builds `docker/factory.Dockerfile` target `l2` (or `l2-copy`) from the L1 digest, with named build contexts `env=items/envs/<env_id>` and `warmup=var/build/<env_id>/warmup`. Phase 2's `runtime.build(context, dockerfile, *, target, build_args, labels)` has no named contexts, so this phase adds a keyword `contexts: dict[str, Path] = {}`, passed as `--build-context <name>=<path>` (buildx, Phase 4). The warm-up tree is the earliest `base_commit` sharing that `env_id` (phase-6.md G8). The cache key is the recipe digest + L1 digest + host arch.
 - Change `image(item, config)` so the item L3 is built `FROM` the L2 digest (`ARG L3_BASE`, which defaults to the L1 digest for Phase 2's placeholder). The item's starting tree comes from build context `start=<dir>`, and the existing single-commit seeding uses a fixed author and date. For a private item, `<dir>` is under `$EVALS_PRO_DATA/raw/build/<item_id>/` and the image tag carries only the opaque id (phase-6.md G17).
+- Phase 2's `l3` step 1 copies `seed/` from its single staging context `var/cache/l3-context/<key>/`. This phase changes that copy to the named context `start` (`COPY --from=start`). `l3_image` gains the same `contexts` keyword and always passes `start`: `docker/trial/placeholder-seed/` for the placeholder, the item's starting tree otherwise. A private tree therefore never enters `var/cache/l3-context/`, and no item image is pushed, because Phase 2's `runtime` has no push call.
 
 **File 7: `docker/factory.Dockerfile`** (modify — created by Phase 2)
 - Add the L2 stages and parameterize the L3 base. The L3 build order of Phase 2 (init, `af install --agents`, posture, formula last, then remove `sudo`, `gh` stand-in, managed settings) is unchanged.
+- The three `ARG`s that `FROM` lines use (Phase 2's global `L1_IMAGE`, and the new `GRADER_IMAGE` and `L3_BASE`) sit at the top of the file, before Phase 2's first `FROM`. A `FROM` sees only `ARG`s declared before the first `FROM` (Dockerfile reference, "Understand how ARG and FROM interact"). An `ARG` written between stages is scoped to the stage above it, and the next `FROM ${…}` would expand it to empty.
 ```dockerfile
-ARG L1_IMAGE
+# top of docker/factory.Dockerfile, before the first FROM: Phase 2's global ARG L0_IMAGE and ARG L1_IMAGE stay; add
+ARG GRADER_IMAGE=scratch
+ARG L3_BASE=${L1_IMAGE}
+# … Phase 2's stages …
 FROM ${L1_IMAGE} AS l2
 USER root
 COPY --from=env . /opt/evals/env/
@@ -2228,12 +2315,10 @@ RUN /opt/evals/env/build.sh          # env under /opt/evals/env/prefix; never ed
 RUN --mount=type=bind,from=warmup,target=/opt/evals/warm-src \
     cp -a /opt/evals/warm-src /opt/evals/warm && cd /opt/evals/warm && \
     (/opt/evals/env/test.sh --warmup || true) && cd / && rm -rf /opt/evals/warm   # caches stay, tree goes (G8)
-ARG GRADER_IMAGE=scratch
 FROM ${GRADER_IMAGE} AS grader-env
 FROM l2 AS l2-copy                   # option B: only where S8 passed, only on an x86_64 host (G9)
 COPY --from=grader-env --chown=root:root /opt/miniconda3 /opt/miniconda3
-ARG L3_BASE
-FROM ${L3_BASE} AS l3                # Phase 2's L3 steps follow, seeding from build context `start`
+FROM ${L3_BASE} AS l3                # replaces Phase 2's `FROM ${L1_IMAGE}` line of stage l3; its steps follow, seeding from context `start`
 ```
 - Go environments: `build.sh` runs `go mod download` at build time with `GOTOOLCHAIN=local`, so a toolchain download is refused at build time rather than at test time (phase-6.md G10).
 
@@ -2249,36 +2334,37 @@ FROM ${L3_BASE} AS l3                # Phase 2's L3 steps follow, seeding from b
 **File 10: `configs/<config_id>.json`** for the cheapest configuration (new)
 - This is the baseline model at its lowest thinking level (design-doc L983; Q14 reading L732). It is the same configuration for the pilot and for the planted-regression arm: one id, two manifest roles (M1). `config_id` uses Phase 2's scheme:
 ```json
-{"v":1,"kind":"configuration","config_id":"<sha256 of {agent,runner,formula_digest,profile}>",
+{"v":1,"kind":"configuration","config_id":"<configs.config_id(record): first 16 hex of schema.digest over {agent,runner,formula_digest,profile}>",
  "agent":"fable-implement","runner":"af_sling","formula_digest":"<shipped fable-implement digest from the Phase 2 registry>",
  "profile":{"ANTHROPIC_MODEL":"claude-opus-5-5","CLAUDE_CODE_EFFORT_LEVEL":"low",
             "CLAUDE_CODE_AUTO_COMPACT_WINDOW":"500000","CLAUDE_CODE_MAX_CONTEXT_TOKENS":"1000000"},
  "changed_factor":"effort","parent":"<config_id of the opus-5-5-high baseline record>"}
 ```
-- The context keys equal the baseline's (`.agentfactory/models.json` L94-99; api.md L240-241). If no earlier phase has committed the baseline record, write `configs/<baseline_id>.json` here with the same code. Records are content-addressed, so the file is identical either way.
+- The context keys equal the baseline's (`.agentfactory/models.json` L94-99; api.md L240-241). Phases 2-4 write no `configs/` file, so this phase also writes the baseline record `configs/<baseline_id>.json` (agent `fable-implement`, the `opus-5-5-high` map, `changed_factor` null, no `parent`) with the same code; AC 8 resolves `parent` through it. Records are content-addressed, so a later writer of the same record produces the identical file.
 
 **File 11: `src/evals/cli.py`** (modify — created by Phase 1)
 - Wire `item validate [ID…]`, `item pilot --max-trials N [ID…]` and `item list` to `item_ops`. `--max-trials` is required and has no default: without it the command exits 64 (the hard trial count, M13). Usage errors exit 64.
 
 **File 12: `src/evals/doctor.py`** (modify — created by Phase 1)
-- Add spike S8 to the Phase 2 spike table, run by `doctor --deep`. For one item per shortlisted repository, it builds L2 by option A and, on an x86_64 host, option B through `constructor.l2_image`. It runs the item's F2P/P2P in each and compares them with `graders.validate`. It writes `var/spikes/<pin>/S8.<env_id>.json` with `{option_a, option_b ∈ pass|fail|skipped-arch, host_arch, emulated}`. `item_ops.validate` refuses an env with no passing S8 record, with reason `no-s8`. S8 sits in `doctor` (layer 5) and calls layer-3 code only, because `doctor` cannot import `item_ops`, which is also layer 5 (design-doc L288).
+- Add spike S8 to the Phase 2 spike table, run by `doctor --deep`. For one item per shortlisted repository, it builds L2 by option A and, on an x86_64 host, option B through `constructor.l2_image`. It runs the item's F2P/P2P in each and compares them with `graders.validate`. It writes `var/spikes/<pin>/S8.<env_id>.json` through Phase 2's `store.write_spike(root, pin, "S8." + env_id, record)`. The record is Phase 2's `spike` kind (`{v, kind, id, pin, claude_code_version, host_arch, result, rung, checks, started_at, ended_at}`) with `id` `S8` added to the spike-id enum, `result` `pass` exactly when the option named by the env recipe's `env.json` `option` passed, and the extra fields `{env_id, option_a, option_b ∈ pass|fail|skipped-arch, emulated}`. `item_ops.validate` refuses an env whose current-pin S8 record is absent or has `result != "pass"`, with reason `no-s8`. S8 sits in `doctor` (layer 5) and calls layer-3 code only, because `doctor` cannot import `item_ops`, which is also layer 5 (design-doc L288).
 
 **File 13: `evals.toml`, `src/evals/settings.py`** (modify — created by Phase 1; M17)
 - Set the values. Each is a proposed default for human review and not a blocker (phase-6.md D14, G13):
   - `suite_green_runs = 3` (design-doc L385, L494);
   - `cap_margin = 2.0`, which absorbs the formula's conditional re-runs beyond N_full = 3 (phase-6.md D11);
-  - `[cap_floor_s] fable-implement = 1500`, origin `default`; a seed value from `$EVALS_PRO_DATA` wins with origin `seed`;
+  - `[cap_floor_s] fable-implement = 1500`, origin `default`; a seed value from `$EVALS_PRO_DATA` wins with origin `seed`. `cap_floor_s` is a TOML table keyed by agent, so its registry entry gets type `dict[str, int]`, which extends Phase 1's `Setting.type` (`int | float | str | Path`);
   - `suite_s_limit = 120` (speed items);
   - new name `pilot_same_time_frac = 0.10`.
+- Write every top-level key above the `[cap_floor_s]` header and any later table. TOML assigns a key below a header to that table, so a later phase's top-level key appended at the end would land inside `cap_floor_s`.
 
 **File 14: `src/evals/plan.py`** (modify — created by Phase 2, only if absent there)
 - `plan` refuses a sealed item unless the stage is `sealed` and a screen decision is on record, and refuses it a second time (data.md L198-200). The split arrives inside `Records` as a schema-typed argument; `plan` never imports `items` (phase-3.md H27).
 
 **File 15: `src/evals/graders.py`** (modify — created by Phase 4; M10)
-- The per-item grading timeout reads `reference_run_s` from the latest grader-environment validation event (the timeout multiple is Phase 4's). The 1800 s fallback remains only when no such event exists.
+- The per-item grading timeout reads `reference_run_s` from the latest `env=grader` validation event through `items.load_events` and passes it as `grade_timeout_s(item, settings, reference_run_s=…)`. The timeout multiple is Phase 4's. The 1800 s fallback remains only when no such event exists.
 
 **File 16: tests** (new)
-- `tests/unit/test_admission.py`: `test_admission_requires_both_environments`, `test_admission_requires_hash_match_and_provenance`, `test_item_lifecycle_events`, `test_item_requires_provenance`, `test_pilot_admission_rule`, `test_retirement_on_vanished_source`, `test_failure_kind_classification`, `test_interface_coupled_label`, `test_known_failing_list_requires_label`.
+- `tests/unit/test_admission.py`: `test_admission_requires_both_environments`, `test_admission_requires_hash_match_and_provenance`, `test_item_lifecycle_events`, `test_item_requires_provenance`, `test_pilot_admission_rule`, `test_retirement_on_vanished_source`, `test_failure_kind_classification` (also: an item whose `grader.runner` has no row is refused `no-runner-row`), `test_interface_coupled_label`, `test_known_failing_list_requires_label`.
 - `tests/unit/test_cap.py`: `test_cap_includes_three_suite_runs`, `test_over_cap_is_failed_unless_blocking_cause` (M11: an item with S, the cap from `items.cap_for`, a busy trial past the cap → failed; the same trial with a blocking infrastructure cause → invalid), `test_speed_item_suite_under_limit`, `test_reference_duration_sets_grading_timeout`.
 - `tests/unit/test_item_checks.py`: `test_managed_path_collision`, `test_factory_root_shadow`, `test_task_text_mode_safe`.
 - `tests/unit/test_split.py`: `test_no_held_out_repository_item_in_tuning`, `test_plan_refuses_sealed_outside_stage`, `test_pilot_refuses_sealed_item`.
@@ -2286,6 +2372,10 @@ FROM ${L3_BASE} AS l3                # Phase 2's L3 steps follow, seeding from b
 - `tests/unit/test_pilot.py`: `test_pilot_hard_trial_count`, `test_pilot_stops_on_usage_limit`, `test_pilot_trials_never_feed_instrument`, `test_pilot_requires_max_trials`. These use a stub runner and spend no tokens.
 - `tests/container/test_item_validate.py`: `test_validate_reference_passes_start_fails` (grader image and L2), `test_suite_green_three_times`, `test_l2_egress_refuses_download`, `test_l2_keeps_python312_first`, `test_full_suite_steps_match_formula` (the step ids in `N_FULL_STEPS` exist in the L3 formula store).
 - `tests/fixtures/items/{synthetic-pass,downloads-at-test,tracks-agentfactory-dir,top-level-py-package,mode-unsafe-task}/`: synthetic tiny repositories, a local task repository (`--task-repo` layout) and env recipes. They are made by generators that take no seed file (C-SEED-4).
+
+**File 17: `evals`** (modify — created by Phase 1)
+- Phase 1 mounts `EVALS_PRO_DATA` read-only at `/run/evals/pro-data` and leaves the read-write sub-mounts to "the phase that first writes the two subtrees". `./evals item` writes the `items/` subtree first (data.md L208-209), so this phase adds `-v "$EVALS_PRO_DATA/items:/run/evals/pro-data/items:rw"` after the read-only mount in the final argv. The shim builds argv by prepending with `set --`, so the line sits above the parent's line in the script, as Phase 3 does for `raw/`. It runs `mkdir -p "$EVALS_PRO_DATA/items"` first, so the runtime does not create a root-owned directory.
+- Phase 3's `collect` writes the `raw/` subtree (private bundles, harness cwds, `raw/build/`) first, so that sub-mount is Phase 3's under the same Phase 1 rule.
 
 ### Acceptance Criteria
 ```bash
@@ -2364,7 +2454,7 @@ python3 -I -S -c 'import json,glob; s=json.load(open("items/implementing/split.j
 - **Option B and host architecture (deployment Op 8 for this phase).** Every Verified image is x86_64 and pins linux-64 conda builds (.analysis/2/rootcause_concern_11.md L85-91, L119-128). Option B therefore works only on an x86_64 host, or with L0-L3 built for linux/amd64 under emulation. Option A on arm64 re-solves the environment and may disagree with the grader (phase-6.md G9). Option B copies to the same prefix `/opt/miniconda3` with root ownership changed, because the agent user has no `sudo` (design-doc L254-255). Every validation event records `host_arch` and `emulated` (design-doc L484, L831).
 - **Go environments can fail on the toolchain.** HEAD-era `go.mod` carries `toolchain go1.27.4`, but L0 installs Go 1.24.2 (`$A/Dockerfile:22`) and only quickstart converges to the newer one (`$A/quickstart.sh:91`). With `GOTOOLCHAIN=auto` a toolchain download would be refused by the egress policy, failing the item for a reason unrelated to it. `go mod download` must run at build time (phase-6.md G10).
 - **Classifying Go items needs Phase 4's runner table (hard dependency).** In `4df8fdd`, the held-back `worktree_test.go` calls `trackedSkillDirs(`, which the fix introduces. On the starting state the whole package fails to build, so the item is `interface-coupled` (phase-6.md G11).
-- **The pilot cannot use Phase 6's spend protection.** It spends tokens before the cycle's usage detectors, drain file and caps exist (design-doc L998). `item_ops` is layer 5 and cannot import `cycle`, which is layer 6 (design-doc L297-298). Pilot cost is estimated at 115-510 trials (.analysis/2/rootcause_concern_12.md L158-166). Hence the required `--max-trials`, the stop on the monitor's `usage_limit` or `authentication` status, and the pilot's own journal (phase-6.md G12; M13).
+- **The pilot cannot use Phase 6's spend protection.** It spends tokens before the cycle's usage detectors, drain file and caps exist (design-doc L998). `item_ops` is layer 5 and cannot import `cycle`, which is layer 6 (design-doc L297-298). Pilot cost is estimated at 115-510 trials (.analysis/2/rootcause_concern_12.md L158-166). Hence the required `--max-trials`, the stop on the monitor's `usage_limit` or `auth` status, and the pilot's own journal (phase-6.md G12; M13).
 - **Pilot runs and the instrument check (G15).** The pilot's cheapest arm is the planted-regression arm of `instrument-v1` (design-doc L983). Pilot records live under `results/pilot-<id>/` with `cycle_kind: "pilot"`, so `store.load_records(<cycle>)` never feeds them to `rules.decide` (`test_pilot_trials_never_feed_instrument`). Item selection on that arm remains a bias. Proposed reading (for human outline review): report the bias, or use items not selected on that arm for the instrument stage (phase-6.md G15).
 - **Sealed items cannot be piloted.** `plan` refuses a sealed item outside the sealed stage (design-doc L49, L994), and the pilot is item selection. Proposed reading (for human outline review): a sealed item is admitted on validation and provenance alone, with the label `unpiloted`. It is selected from published per-instance results, and `pilot` refuses sealed ids (phase-6.md G14; .analysis/2/rootcause_concern_12.md L325-327).
 - **The pilot drop threshold is not available yet (D13).** data.md L191-193 uses the measured baseline-to-baseline difference, but the noise floor is measured only after the set is fixed (design-doc L400-401). On a fresh clone there is no seed value (scale.md L185-187). The `pilot_same_time_frac` default is a proposed value, labelled `origin: default` in each pilot event. It is superseded by a re-evaluation once a noise decision exists.
@@ -2485,7 +2575,7 @@ def breaker(attempts: list[TrialRecord], n: int, window_s: int) -> bool
 def stop_line(reason: str, cycle_id: str | None, done: int, planned: int) -> str
 ```
 - **`run` order**:
-  1. preflight (`doctor.preflight`; adds a check that canary fixtures exist for the pinned Claude Code version);
+  1. preflight (`doctor.preflight`, new in File 12; it adds a check that canary fixtures exist for the pinned Claude Code version);
   2. the run lock (`store`, Phase 2);
   3. `open_cycle` or resume;
   4. `reconcile`;
@@ -2517,15 +2607,20 @@ STOP reason=<reason> cycle=<id|-> done=<n>/<m>
   - If the file is present, `rules.parse_prediction(bytes)` validates it, and the manifest records `prediction_path` and `prediction_sha256` (the sha256 of the file bytes, design-doc L567).
   - Manifest-shaping flags (`--repeats`, `--lanes`, a side cycle's configuration set) apply only at open. A different value on an open cycle is refused with exit 64 (api.md L76-80).
   - A side cycle (`--cycle NAME`) takes its item count, roles, repeats and lanes from `[cycles.<NAME>]` (File 11).
+  - Cycle ids. Proposed reading (for human outline review): no earlier phase defines a cycle-id scheme.
+    - A side cycle's id is its NAME, so the smoke cycle uses `results/smoke/`, `var/journal/smoke.jsonl` and `STOP … cycle=smoke`. Its manifest carries `cycle_kind: "side"` (File 7), so Phase 9's `cycle_index`, which counts `main` manifests, never counts it.
+    - The default cycle's id is the setting `default_cycle` (File 11). Its prediction file name is fixed before the cycle opens.
+    - A default `./evals` resumes the newest `main` cycle until it is closed, that is, until its latest `run` record has `stop.reason == "complete"`. The first `main` cycle's id is `default_cycle` (`fable-implement-1`). Each later one takes the newest `main` id with its trailing integer incremented (`fable-implement-2`, …), so its prediction file name is also known before it opens. `open_cycle` applies the same refusal to it; Phase 8's run 1 writes run 2's file.
 - **`reconcile`**: the journal is replayed by `store` (Phase 2), and every container carrying the trial label is listed by `runtime`. No repository case exists (D-3, design-doc L540-542 governs over ux.md L85).
 
   | Found | Action | Line |
   |---|---|---|
   | container (running or exited) whose monitor status file says `done`, no record | collect, destroy, grade, breakdown, record | `orphans   <trial_id>: finished while unattended, collected` |
   | container still running | adopt: wait on its monitor status, then continue as above | `orphans   <trial_id>: still running, adopted` |
-  | container exited without `done`, or missing | record `interrupted`, remove what is left | `orphans   <trial_id>: lost, slot reopened` |
+  | journal state `sealed` or `destroyed` (bundle sealed, no grade), or `graded` with no record | grade the stored bundle with `graders.grade_and_record` (Phase 4 hands this re-grade to this phase), then breakdown and record. For `graded`, the existing grade is used and no second grade is written. No container is needed | `orphans   <trial_id>: collected, graded now` |
+  | container exited without `done`, or missing, with journal state before `sealed` | record `interrupted`, remove what is left | `orphans   <trial_id>: lost, slot reopened` |
   | journal state `fault-kept` | skip; never collect again | `orphans   <trial_id>: fault-kept, left in place` |
-  | trial-labelled container absent from every journal (e.g. Phase 5's pilot, M13) | list only, never touch | `orphans   <container>: not in journal, left in place` |
+  | trial-labelled container not in this cycle's journal (for example one journaled by Phase 5's pilot in `var/journal/pilot-<id>.jsonl`, M13) | list only, never touch | `orphans   <container>: not in this cycle's journal, left in place` |
 
   Proposed reading (H-11): "exited" means collected whenever the root-owned status file reads `done`. `docker cp` reads a stopped container's files, so a finished run is not discarded after a reboot.
 
@@ -2536,14 +2631,14 @@ STOP reason=<reason> cycle=<id|-> done=<n>/<m>
   1. If `var/stop-after-trial` exists, start nothing new and stop with `reason=operator`.
   2. Check caps against this run's actuals: `--max-spend USD` (list price from Phase 3 `identity` volume × price table) stops with `cap_spend`; `--max-wall DURATION` (`^[0-9]+[smh]$`) stops with `cap_wall`. A running trial is never killed for a cap (api.md L81-83).
   3. Run the canary.
-  4. Start the trial through Phase 3's `runners.af_sling`.
-  5. Read the monitor status. `usage_limit` stops the run (`detector=monitor`, `limit_type` from LIMIT_TYPES).
-  6. Collect, destroy, grade (Phase 4).
+  4. Start the trial through Phase 3's `runners.run_trial` (the `af_sling` runner, class `AfSling`), with `cap_s` from Phase 5's `items.cap_for(agent, item, events, settings)` (`events` from `items.load_events`), passed as Phase 3's `run_trial` keyword `cap_s` (the same call Phase 5's pilot makes).
+  5. Read the run's end. `RunEnd.reason == "infra:usage_limit"` (Phase 3 maps the monitor's `usage_limit` status) stops the run with `detector=monitor` and the monitor's raw `rate_limit_type` (File 9) as the LIMIT_TYPES value.
+  6. Collect, destroy (both inside `run_trial`), then grade with Phase 4's `graders.grade_and_record`.
   7. Compute `view.breakdown` (File 3).
-  8. Classify the end with `rules` and write the records with `store`.
+  8. Classify the end with `rules` and write the records with `store`. An over-cap attempt goes through Phase 4's `graders.over_cap_outcome(quality, over_cap_ms=…, blocking_cause=…)`, with `blocking_cause` from `rules`' end-of-trial classifier (Phase 4 hands this call to this phase).
   9. For an attempt without `instance_end`, run the canary again.
   10. Check the breaker.
-  11. When a stage closes, call `rules.decide`. A failed `instrument-v1` stops with `reason=instrument_not_fit`.
+  11. When a stage closes, pass `rules.decide` only the pairs that Phase 3's `identity.comparable` accepts. A pair with a mismatch is `void` and its field is named (design-doc L744). `cycle` makes this call because `rules` may not import `identity`. A failed `instrument-v1` stops with `reason=instrument_not_fit`.
 
   Proposed reading (H-7): the detectors run in a fixed order: monitor, then canary, then breaker.
   - A canary `infra` result takes the infrastructure path: retry for `infra_block_minutes` (10, Q10 reading), then `STOP reason=fault` and exit 3.
@@ -2571,15 +2666,15 @@ STOP reason=<reason> cycle=<id|-> done=<n>/<m>
   - An exit-64 usage error prints usage on stderr and no `STOP` line, because no run began.
 
 **File 2: `src/evals/report.py`** (new). Layer 4.
-- **new file**: `render(cycle_id: str, records: Records) -> str` (pure) and `write(cycle_id: str, root: Path) -> Path`, which writes `reports/<cycle_id>.md` (M4). Its inputs are tracked records only, read through `store` readers: `results/<cycle>/`, `configs/`, `items/`, `predictions/`. It never reads `var/`, `$EVALS_PRO_DATA` or the runtime (AC-6.5 iii, L128). Reasons are enums turned into sentences here (T5 L603).
+- **new file**: `render(cycle_id: str, records: Records) -> str` (pure) and `write(cycle_id: str, root: Path) -> Path`, which writes `reports/<cycle_id>.md` (M4). Its inputs are tracked records only, read through `store` readers: `results/<cycle>/`, `configs/`, `items/`, `predictions/`. The Markdown report path (`render` and `write`) never opens, stats or lists anything under `var/` or `$EVALS_PRO_DATA` and never calls the runtime (AC-6.5 iii, L128). This scope is the Markdown report only: Phase 7 adds the dashboard writer to this module, and its one `var/` access is AC-9.5's existence check on `var/raw/<cycle>/<trial_id>.tar.xz` (phase-7.md File 16). Reasons are enums turned into sentences here (T5 L603).
 - **sections, per agent, in this order** (L421-426; ux.md L101-117):
   1. The "What a run produces" table: one row per configuration, named from what ran, with hard items solved, C2 share, busy time per run and tokens per run. Each cell shows passes out of repeats and min/median/max busy time (AC-4.4, L117).
   2. The verdict, exactly one cell of Phase 2's `rules.verdict_table` (D-15: the table is pure in Phase 2 and rendered here; L843), 3 before 1 (Q7). While a stage is open it reads `no verdict: stage <name> incomplete (<n>/<m> trials)`. A side cycle whose manifest names no rule renders the named non-verdict `no rule in manifest`, which is a proposed table cell.
   3. The same table per repository (`labels.repo_id`), followed by `Repositories: <list>` naming the repositories the verdict rests on (AC-8.3, L139). The set listing gives each repository's language, size class and test tooling.
-  4. Labels: `set unproven` until an `agreement` record exists (L113); contamination; `pre-cutoff public items: same-model comparison only`; `interface-coupled` items reported apart from quality comparisons (L388); a fixed label for the private repository (L850).
+  4. Labels: `set unproven` until an `agreement` record exists that could have failed (L113; risk L764). No phase before Phase 9 writes an `agreement` record, so the label always shows here; Phase 9's `rules.set_unproven` later decides when it lifts; contamination; `pre-cutoff public items: same-model comparison only`; `interface-coupled` items reported apart from quality comparisons (L388); a fixed label for the private repository (L850).
   5. Claim limits (C-WE-H L50, L33-37): the smallest detectable drop from `rules.claim_limit(n, measured disagreement)` per item kind (L847), or `no loss detectable at this n and rate`; the defect kinds the grader does not see; `nothing is claimed for repositories, task sizes or agents not run`; the repository list.
   6. Operating characteristics of `screen-v1`: P(pass | identical) and P(pass | 25% faster), plus `the rule cannot decide on this set` when the second is below 0.5 (L408-414).
-  7. Conditions: invalid, void and interrupted counts by cause with the elapsed time at invalidation; escalation rate, or `escalation rate: not measured` when spike S3 dropped the signal (H-23, L322-327); respawns and fidelity flags per configuration; a flag on a comparison whose arms differ in invalid rate (L748); the per-step breakdown of the median run, keyed by step id (C-T-11 L74).
+  7. Conditions: invalid, void and interrupted counts per configuration by cause, with the elapsed time at invalidation, and void pairs by the mismatching held-constant field; escalation rate, or `escalation rate: not measured` when the trial records carry no escalation value because spike S3 dropped the signal (H-23, L322-327; read from the tracked trial records, never from `var/spikes/`); respawns and fidelity flags per configuration; a flag on a comparison whose arms differ in invalid rate (L748); the per-step breakdown of the median run, keyed by step id (C-T-11 L74).
   8. `pair_gap_s` per pair, with pairs beyond `pair_gap_max_s` reported split, and first-pass against interleaved baseline drift (L834).
   9. A flag for each test that fails under every configuration (L837).
   10. The `live-v1` result, labelled `rests on a model reviewer` (L763).
@@ -2596,13 +2691,13 @@ def build(cycle_id: str, agent: str, trial_ids: list[str], rt: Runtime) -> ViewR
 def run_verdict(view: ViewRef, rt: Runtime, token_file: Path) -> VerdictRef          # headless /perfeval-agent (S9)
 ```
 - **breakdown** (AC-5.4, L122):
-  - Proposed reading (H-13): `cycle` computes it at record time in the control container, before the trial record is written, because records are immutable (L553-554). It runs the pinned `perfeval.py` (File 14) over a one-trial layout made from the extracted bundle: `python3 -I perfeval.py steps --report R --steps-log S --json` and `tokens --report R --agent A --steps-log S --transcripts T --json`. `--transcripts` is always explicit (H-17).
+  - Proposed reading (H-13): `cycle` computes it at record time in the control container, before the trial record is written, because records are immutable (L553-554). It runs the pinned `perfeval.py` from Phase 2's pinned clone (File 14) over a one-trial layout made from the extracted bundle: `python3 -I perfeval.py steps --report R --steps-log S --json` and `tokens --report R --agent A --steps-log S --transcripts T --json`. `--transcripts` is always explicit (H-17).
   - It refuses when the report's `.state` is `"error"` or `rows` is empty (H-2).
   - Proposed reading (H-15): keys are step ids, mapped from `step_title` to `step_label` in the steps log (perfeval.py:370-376). Sub-agents are aggregated by step ("sub-agents in <step>", perfeval.py:707-709). `subagents_by_role` keys and `files_read` are dropped.
   - The stored parts are IE-weighted, plus raw token counts recovered by dividing by `IE_WEIGHTS` (H-14).
   - Block shape: `{"source":"perfeval","perfeval_sha256":…,"steps":[{"step_id","runs","median_min","ie","input","cache_read","cache_create","output"}],"subagents_by_step":[{"step_id","ie"}],"graders":{"sessions","ie"},"children":[]}`. `children` is empty for `fable-implement` (0 `sling --agent`).
 - **layout** (integration.md L212-231; H-1, H-3, H-5):
-  - The view root is `$HOME/af/evals-view`, the only factory under `$HOME/af/`.
+  - Inside the analysis container the view root is `$HOME/af/evals-view`, the only factory under `$HOME/af/`. `layout` itself writes only under its `dest` argument, and unit tests pass a `dest` under `var/tmp/`. The control container's `HOME` is `/tmp` (Phase 1 shim), so no host or control-container `$HOME` path is used.
   - `.agentfactory/telemetry/steps/<agent>.jsonl` is each selected trial's `.jsonl.1` then `.jsonl`, concatenated.
   - `.agentfactory/store/formulas/<formula>.formula.toml` is the formula text that ran. A view holds one formula digest; a second digest is refused.
   - Transcript trees go side by side under `transcripts/projects/`. Each trial's `report.<agent>.json` is copied beside it for INCIDENTS, and no merged recovery log is written (H-4).
@@ -2612,7 +2707,8 @@ def run_verdict(view: ViewRef, rt: Runtime, token_file: Path) -> VerdictRef     
 - **run_verdict** (S9):
   - argv: `claude -p "<prompt invoking /perfeval-agent <agent>>" --output-format stream-json --model <baseline model> --settings <analysis settings> --setting-sources <pinned by S9>`. The approval mode is pinned by S9: one of `--permission-prompts none` (binary only), `--permission-mode`, or `--dangerously-skip-permissions` as non-root. Never `--bare` (H-18).
   - `CLAUDE_CONFIG_DIR` points outside the view's `$HOME/.claude` (H-17, D-22).
-  - Proposed reading (H-16): the Verdict prose goes only to the raw store, `var/raw/<cycle>/verdict.<agent>.<n>.txt`. The tracked `verdict` record holds `{cycle, agent, trial_ids, formula_digest, text_sha256, controller}` with enums and digests only.
+  - Proposed reading (H-16): the Verdict prose goes only to the raw store, `var/raw/<cycle>/verdict.<agent>.<n>.txt`. The tracked `verdict` record at `results/<cycle>/verdicts/<agent>.<n>.json` (Phase 2's path) holds `{cycle, agent, trial_ids, formula_digest, text_sha256, controller}` with enums and digests only.
+  - S9 fallback (design-doc L754): while the current pin's `var/spikes/<pin>/S9.json` is absent or has `result != "pass"` (Phase 2's spike field), `perfeval CYCLE AGENT --verdict` refuses with exit 2 and names that record. The report's per-step breakdown then comes from merging the stored per-trial `breakdown` blocks.
 
 **File 4: `predictions/smoke.toml` and `predictions/<default cycle id>.toml`** (new)
 - **new files**. Proposed schema (H-20 leaves it undefined; tracked, so numbers and enums only, no free text):
@@ -2626,7 +2722,10 @@ role = "candidate"                       # enum: candidate | planted_regression 
 metric = "busy_time_saving"              # enum
 basis = "none"                           # enum: analyst | none
 ```
-- The default cycle's file covers the first `fable-implement` cycle: Opus 5.5 `high` against `medium` (C-WE-A). Its cycle id comes from Phase 2's manifest scheme. Its candidate row carries `low = 0.10`, `high = 0.26`, `basis = "analyst"`: the analyst's range, about 10% if only thinking shrinks and 23-26% at the public cost ratio (phase-7.md H-20, concern 15 L198). Other roles carry `basis = "none"`.
+- Version 1 of this schema: top-level keys `v`, `kind`, `cycle`, `written_at` and `row`; each `[[row]]` has `role`, `metric` and `basis`, plus optional numeric `low` and `high`. `rules.parse_prediction` refuses any other key (no free text in a tracked file), and it dispatches on `v`, so a later version can add keys. Phase 7 adds `config_id` to `[[row]]` in its version bump and matches rows to manifest rows by `role`; a version-1 row has no `config_id`.
+- The manifest maps roles to configurations, not the prediction file: its `rows: [{config_id, roles}]` field (File 6) names the configuration that holds each role.
+- The default cycle's file covers the first `fable-implement` cycle: Opus 5.5 `high` against `medium` (C-WE-A). Its cycle id is the `default_cycle` setting (File 11), so the file is `predictions/fable-implement-1.toml`.
+- No earlier phase writes the `opus-5-5-medium` candidate record. This phase writes `configs/<config_id>.json` for it with Phase 5's record code: the baseline map with `CLAUDE_CODE_EFFORT_LEVEL` `medium`, `changed_factor` `effort`, `parent` the high baseline. It skips the write when the record already exists. Its candidate row carries `low = 0.10`, `high = 0.26`, `basis = "analyst"`: the analyst's range, about 10% if only thinking shrinks and 23-26% at the public cost ratio (phase-7.md H-20, concern 15 L198). Other roles carry `basis = "none"`.
 
 **File 5: `src/evals/rules.py`** (modify — created by Phase 2, extended by Phase 3)
 - **`claim_limit(n_items: int, disagree_rate: float | None = None, alpha: float = 0.05, power: float = 0.8) -> float | None`**:
@@ -2646,12 +2745,13 @@ basis = "none"                           # enum: analyst | none
 - **gap check**: proposed reading (D-12/H-6): tool-running time counts as busy, as in L588-589. If Phase 3's gap check counts only request-in-flight time, change it here.
 
 **File 6: `src/evals/plan.py`** (modify — created by Phase 2)
-- **side cycles**: build the manifest of `[cycles.<name>]` with the first N admitted items by id order, its roles and its repeats.
+- **side cycles**: build the manifest of `[cycles.<name>]` with the first N admitted items by id order, its roles and its repeats. The configurations go in the manifest field `rows: [{config_id, roles: [<role>, …]}]`, the name Phase 7 File 7 uses (Phase 2's `CycleManifest` carries it), with exactly one row holding `baseline`. For `[cycles.smoke]` that is `[{<opus-5-5-high id>, ["baseline"]}, {<Phase 5 cheapest id>, ["candidate"]}]` (File 11).
+- **default cycle**: the same `rows` field holds the baseline (`opus-5-5-high`), `candidate` = the `opus-5-5-medium` record (File 4) and `planted_regression` = Phase 5's cheapest record (instrument-v1's planted arm, design-doc L983; the three configurations of Phase 2's first-experiment manifest), so its prediction file carries a `candidate` and a `planted_regression` row.
 - **sealed stage** (deliverable 4): planned only after `screen-v1` passes for some profile; runs those profiles and the baseline on the sealed items (sealed = held-out, Q9). `plan` refuses a sealed item outside that stage (C-WE-G) and a second sealed stage in a cycle (data.md L198-200). Proposed reading (H-22): "runs once" means the stage. An `interrupted` or `invalid` sealed attempt is still replaced, up to `max_attempts_per_slot`.
 
 **File 7: `src/evals/schema.py`** (modify — created by Phase 2)
-- manifest: add `prediction_path`, `prediction_sha256`.
-- run record: add `stop = {reason ∈ STOP_REASONS, limit_type ∈ LIMIT_TYPES | null, detector ∈ DETECTORS | null}` (D-18) and `end ∈ {normal, reconciled}`.
+- manifest (one schema version bump, as Phase 2's `CycleManifest` note requires): add `prediction_path`, `prediction_sha256`, and the value `side` to Phase 2's `cycle_kind` enum (`main|pilot`) for `--cycle NAME` side cycles (File 1 "Cycle ids"). The `rows: [{config_id, roles}]` field is Phase 2's `CycleManifest` field (File 6).
+- run record: add `stop = {reason ∈ STOP_REASONS, limit_type ∈ LIMIT_TYPES | null, detector ∈ DETECTORS | null}` (D-18) and `end ∈ {normal, reconciled}`. `stop.limit_type` holds the raw value (the monitor's `rate_limit_type`). Phase 3's two-value `limit_type` (`session|weekly`) stays on the monitor status file only.
 - trial record: the `breakdown` block shape (File 3).
 - kinds: `verdict` (File 3), the `live-v1` decision fields, and the prediction schema (File 4).
 - Proposed reading (D-2): the raw limit type uses the full six-value enum plus `unknown`.
@@ -2662,11 +2762,12 @@ basis = "none"                           # enum: analyst | none
 - reconcile support: write the missing `run` record for a dead run (File 1).
 
 **File 9: `src/evals/monitor.py`** (modify — created by Phase 3)
-- **status file**: besides `limit_type ∈ {session, weekly}`, write `rate_limit_type`, the raw value from the limit record (`rate_limits.rate_limit_type`, phase-4.md G15), mapped into the six-value enum, with `unknown` for an unlisted value (D-2).
+- **status file**: besides Phase 3's `limit_type ∈ {session, weekly, unknown, null}`, write `rate_limit_type`, the raw value from the limit record (`rate_limits.rate_limit_type`, phase-4.md G15), mapped into the six-value enum, with `unknown` for an unlisted value (D-2).
 
 **File 10: `src/evals/cli.py`** (modify — created by Phase 1)
 - **`run`** (and the default action): replace Phase 1's stub (phase-1.md D17) with `cycle.run`, passing every flag of L527-530. A bad `--max-spend` or `--max-wall` value is exit 64.
-- **`plan`**: accepts `--agent`, `--config`, `--item` and `--cycle`. It prints the `plan` and `projected` lines and stops (api.md L56). It needs no runtime.
+  - When the first argument starts with `-` and is not `-h`/`--help`, `main` inserts `run` before parsing. Phase 1's parser maps only an empty argument list to `run`, so without this `./evals --cycle smoke` (AC 11) would be an unknown option, exit 64.
+- **`plan`**: accepts `--agent`, `--config`, `--item` and `--cycle`. It prints the `plan` and `projected` lines and stops (api.md L56). It needs no runtime. With no admitted item it still prints both lines with zero counts (`plan       0 trials: | lanes 1`, `projected  0 trials remain | …`), so AC 8 holds on a checkout without B1.
 - **`status`**: needs no runtime. Without one, the orphans line reads `orphans    unknown (runtime not found)`. Five lines:
 ```
 cycle      <cycle_id> open | stage <name>        (or: cycle      none open)
@@ -2679,8 +2780,11 @@ store      raw <bytes> | journal <bytes> | results <n> files
 - **`perfeval CYCLE AGENT [--verdict]`**: `view.build`, then prints `view       <container> | enter: <runtime> exec -it <container> bash -l`. `--verdict` (new flag) also runs `view.run_verdict`.
 
 **File 11: `src/evals/settings.py` and `evals.toml`** (modify — created by Phase 1)
-- register and set (M17; this phase is the first reader): `limit_breaker = 2`; `seal_grace_s = 120` (new: the container stop timeout covering a partial seal, H-10).
+- register and set (M17; this phase is the first reader): `limit_breaker = 2`; `seal_grace_s = 120` (new: the container stop timeout covering a partial seal, H-10); `default_cycle = "fable-implement-1"` (new, str; proposed reading, File 1 "Cycle ids").
+- Write these top-level keys above every `[table]` header, including Phase 5's `[cap_floor_s]`. TOML assigns a key below a header to that table.
+- register `cycles` as a table setting of type `dict[str, dict]`, which extends Phase 1's `Setting.type`. Phase 1 refuses an unknown TOML key, so without this entry `[cycles.smoke]` would make every command exit 2.
 - add the side-cycle table. Proposed reading (H-25): a named one-item, two-arm side cycle makes AC L1009 testable.
+  - Proposed reading (for human outline review): the smoke roles map to records that exist after Phase 5. `baseline` is the agent's baseline record (`opus-5-5-high`). `candidate` is Phase 5's cheapest record, the low-effort one. The manifest's `rows` entry for `candidate` carries that record's `config_id`; the prediction row is matched to it by `role`.
 ```toml
 [cycles.smoke]
 agent = "fable-implement"
@@ -2691,18 +2795,20 @@ lanes = 1
 ```
 
 **File 12: `src/evals/doctor.py`** (modify — created by Phase 1)
-- **preflight**: refuse (exit 2) when `tests/fixtures/canary/<pinned cc version>/` is missing. The remedy is `./evals test --tier container -k test_capture_canary_fault_fixtures`.
+- **preflight**: add `preflight(settings, checkout) -> list[Check]`, which is Phase 1's `static_checks` plus two checks. It refuses (exit 2) when the spike records `run` needs are absent and the spike cannot be made (T11 L609). It also refuses when `tests/fixtures/canary/<pinned cc version>/` is missing; the remedy is `./evals test --tier container -k test_capture_canary_fault_fixtures`.
 - **`--deep`**: S9 runs against the newest stored cycle with finished bundles and writes `var/spikes/<pin>/S9.json`; with no such cycle it reports `S9: pending (no stored cycle)`.
 
 **File 13: `evals`** (modify — created by Phase 1)
 - **container launch**:
   - `docker run --init --stop-timeout <seal_grace_s>`, with `-t` only when stdin and stdout are both TTYs (A-16).
+  - The shim is POSIX `sh` and cannot parse TOML. It takes `seal_grace_s` from `EVALS_SEAL_GRACE_S` (Phase 1's env naming for TOML keys). Failing that, it uses the first match of `sed -n 's/^seal_grace_s *= *\([0-9][0-9]*\).*/\1/p'` over `evals.local.toml` then `evals.toml`, and otherwise 120.
   - Proposed reading (H-10 against A-17): the shim keeps its PID instead of `exec`, so that it can map runtime-originated 125/126/127, and the daemon-unreachable exit 1, to 2 (A-17).
   - It forwards INT and TERM to the runtime CLI child with `trap`. stdin is passed explicitly (`exec 3<&0` … `<&3`), because a background job's stdin otherwise becomes `/dev/null`.
   - It stays POSIX: dash and bash 3.2 (synthesis Op 8 NP1).
 
 **File 14: `docker/control.Dockerfile`** (modify — created by Phase 1, also edited by Phase 4)
-- **perfeval**: `COPY` `.claude/skills/perfeval-agent/scripts/perfeval.py` from the pinned clone's build context (deployment.md L153) to `/opt/evals/perfeval/perfeval.py`. Assert its sha256 at build time. A copy into an image is not a tracked file (L434-435). `git` must be present for `unpushed_records`.
+- **perfeval**: no `COPY`. The control image's build context is `docker/` (Phase 1 shim), and the image is built on the host before Phase 2's pinned clone exists. `view.run_perfeval` instead runs `var/cache/agentfactory/<commit>/.claude/skills/perfeval-agent/scripts/perfeval.py`, which resolves from the checkout and comes from Phase 2's pinned clone (deployment.md L153). It refuses unless that file's sha256 equals a constant recorded for the pin. Current State gives `f142dec24e02d62b74f21762d4916c1ea6ec47ff6f0deda8c3257be50d4129fe` for the factory's `$SK` copy; the implementer confirms that the pin's copy hashes the same before using it. The clone is in git-ignored `var/`, so nothing of agentfactory is tracked (L434-435).
+- The only image requirement is `git` for `unpushed_records`, which Phase 1 already installs. This file is otherwise unchanged in this phase.
 
 **File 15: `docker/factory.Dockerfile`** (modify — created by Phase 2)
 - **new stage `analysis` FROM the L1 stage** (H-1; proposed reading: "from L1" plus the factory pieces the skill's Setup needs):
@@ -2713,19 +2819,22 @@ lanes = 1
   - Write root-owned managed settings that deny web tools, as L3's.
   - The skill lands at `<view>/.claude/skills/perfeval-agent/` through `af install`.
 
-**File 16: tests, unit tier** (new): `tests/unit/simrunner.py`, `tests/unit/test_cycle.py`, `tests/unit/test_report.py`, `tests/unit/test_rules_live.py`, `tests/unit/test_view.py`, `tests/fixtures/records/make_records.py`, `tests/fixtures/bundles/make_bundle.py`, `tests/fixtures/canary/synthetic/`
-- `simrunner.py`: a fake `Runtime` and runner with scripted outcomes: finished; no `instance_end`; a monitor `usage_limit`; output-less; an idle gap; a 12-minute Bash tool call with no request in flight. It can inject a crash at each journal state (`intent, created, launched, ended, sealed, destroyed, graded, recorded`, plus a torn mid-append; phase-3.md H7). Temporary trees live under `var/tmp/` inside the checkout. Generators read no seed file (C-SEED-4 L57).
+**File 16: tests, unit tier** (new, plus an extension of Phase 2's `tests/unit/sim_runner.py`): `tests/unit/test_cycle.py`, `tests/unit/test_report.py`, `tests/unit/test_rules_live.py`, `tests/unit/test_view.py`, `tests/fixtures/records/make_records.py`, `tests/fixtures/bundles/make_bundle.py`, `tests/fixtures/canary/synthetic/`
+- `sim_runner.py` (Phase 2's test driver over `plan`, `next_slots`, `store` and `Journal`, extended here, not a second helper): add a fake `Runtime` and runner with scripted outcomes: finished; no `instance_end`; a monitor `usage_limit`; output-less; an idle gap; a 12-minute Bash tool call with no request in flight. It can inject a crash at each journal state (`intent, created, launched, ended, sealed, destroyed, graded, recorded`, plus a torn mid-append; phase-3.md H7). Temporary trees live under `var/tmp/` inside the checkout. Generators read no seed file (C-SEED-4 L57).
 - `test_cycle.py`:
   - `test_console_plan_and_used_lines` (L151), `test_stop_line_is_last_and_matches_enum`, `test_cycle_runs_with_stdin_closed`, `test_usage_limit_exits_zero_and_marks_invalid` (L152), `test_exit_codes_0_2_3_64`
-  - `test_kill_and_resume_repeats_no_finished_slot` (L102), `test_reconcile_adopts_running_trial_factory`, `test_reconcile_collects_exited_factory_with_instance_end`, `test_reconcile_records_lost_factory_interrupted`, `test_reconcile_skips_fault_kept`, `test_signal_stop_now_records_interrupted`, `test_drain_file_honoured_and_removed`
+  - `test_kill_and_resume_repeats_no_finished_slot` (L102), `test_reconcile_adopts_running_trial_factory`, `test_reconcile_collects_exited_factory_with_instance_end`, `test_reconcile_records_lost_factory_interrupted`, `test_reconcile_skips_fault_kept`, `test_reconcile_grades_collected_ungraded_attempt`, `test_signal_stop_now_records_interrupted`, `test_drain_file_honoured_and_removed`
+  - Phase 2's `tests/unit/test_resume.py` already has a driver-level test with the design-fixed name `test_kill_and_resume_repeats_no_finished_slot`. This phase's test of the same name in `test_cycle.py` drives `cycle.run` and `cycle.reconcile`, and AC 2 selects it with the module-qualified pattern `test_cycle.*test_kill_and_resume_repeats_no_finished_slot`.
   - `test_gap_check_rejects_waited_out_limit` (L102), `test_gap_check_ignores_tool_running_time`, `test_breaker_two_outputless_attempts_stops_usage_limit`, `test_canary_classifies_synthetic_limit_auth_overload`, `test_limit_type_enum_has_six_values`, `test_caps_checked_before_each_trial`
-  - `test_cycle_open_requires_prediction`, `test_manifest_carries_prediction_hash`, `test_no_upload_path_for_raw` (L128; extended over `cycle`, `report` and `view`)
-- `test_report.py`: `test_report_builds_from_tracked_records_only` (L128), `test_report_groups_by_repository_and_names_them` (L139), `test_report_says_unproven_without_agreement` (L113), `test_report_shows_spread` (L117), `test_report_emits_only_verdict_table_cells`, `test_report_conditions_by_cause_and_escalation`, `test_report_written_outside_results`, `test_cycle_page_totals_and_progress` (L149).
+  - `test_cycle_open_requires_prediction`, `test_manifest_carries_prediction_hash`, `test_no_upload_path_for_raw` (L128; new here, scanning `cycle`, `report` and `view`)
+- `test_report.py`: `test_report_builds_from_tracked_records_only` (L128; it runs `report.write` over a fixture checkout built under `var/tmp/`, with `open`, `os.stat`, `os.scandir` and `os.listdir` wrapped to fail on any path under that fixture root's `var/` or under `$EVALS_PRO_DATA`, and with no runtime, then checks the file; Phase 7 extends it in place to allow the dashboard's one existence check), `test_report_groups_by_repository_and_names_them` (L139), `test_report_says_unproven_without_agreement` (L113), `test_report_shows_spread` (L117), `test_report_emits_only_verdict_table_cells`, `test_report_conditions_by_cause_and_escalation`, `test_report_written_outside_results`, `test_cycle_page_totals_and_progress` (L149).
 - `test_rules_live.py`: `test_claim_limit_exact_mcnemar`, `test_live_allocation_alternates_by_issue_number`, `test_live_v1_refuses_prediction_after_first_live_run`, `test_sealed_stage_runs_once`, `test_verdict_1_waits_for_sealed_stage`.
 - `test_view.py`: `test_view_layout_is_factory_root`, `test_view_concatenates_rotated_steps_first`, `test_view_refuses_worktree_or_instance_collision`, `test_view_refuses_error_envelope_or_empty_rows`, `test_view_one_formula_digest_per_view`, `test_breakdown_keys_are_step_ids`. The last feeds hand-built perfeval-shaped JSON (phase-7.md External piece 2) to `breakdown_from_perfeval`; no `perfeval.py` is tracked here.
 
 **File 17: `tests/shim/test_shim_signals.py`** (new)
-- `test_shim_forwards_signals_and_maps_runtime_exit`: a stub `docker` first on PATH records the signals it receives and exits 125 on request. The test asserts that SIGTERM sent to the shim PID reaches the stub, and that 125 becomes exit 2.
+- `test_shim_forwards_signals_and_maps_runtime_exit`: a stub `docker` first on PATH records the signals it receives and exits 125 on request.
+  - The shim runs with `EVALS_RUNTIME` unset, so `RT` is `docker`, the stub. It is not run under `tests/unit/gitenv.py`'s `EVALS_RUNTIME=evals-no-such-runtime`, which would make the shim take its no-runtime path and never reach the stub.
+  - The stub also answers `version`, `info --format …` and `image inspect`, with an `evals.inputs` label equal to the shim's key, so that the shim reaches `run`. The test asserts that SIGTERM sent to the shim PID reaches the stub, and that 125 becomes exit 2.
 
 **File 18: tests, container tier** (new): `tests/container/test_canary_capture.py`, `tests/container/test_cycle_container.py`, `tests/container/test_s9.py`
 - `test_capture_canary_fault_fixtures` (M15): runs the canary argv through Phase 3's fault proxy. It captures `ok`, `auth`, `overload`, `usage_limit.five_hour` and `usage_limit.seven_day` into `tests/fixtures/canary/2.1.322/<case>.jsonl`, scrubbed as Phase 3 scrubs. `test_canary_classifies_captured_fault_fixtures` checks the classification.
@@ -2743,9 +2852,9 @@ for t in test_console_plan_and_used_lines test_stop_line_is_last_and_matches_enu
 # Expected: 5
 ```
 ```bash
-# 2. Stop and resume: a crash at every journal state, the reconcile cases including fault-kept, stop-now, drain-file removal, signal path through the shim (AC-2.3 ii/iv/v/vi; phase AC 2, unit side)
-{ for t in test_kill_and_resume_repeats_no_finished_slot test_reconcile_adopts_running_trial_factory test_reconcile_collects_exited_factory_with_instance_end test_reconcile_records_lost_factory_interrupted test_reconcile_skips_fault_kept test_signal_stop_now_records_interrupted test_drain_file_honoured_and_removed; do ./evals test --tier unit -k "$t" 2>&1; done; ./evals test --tier shim -k test_shim_forwards_signals_and_maps_runtime_exit 2>&1; } | grep -cE '^tier=(unit|shim) ran=[1-9][0-9]* failed=0 skipped=0$'
-# Expected: 8
+# 2. Stop and resume: a crash at every journal state (the cycle-level test, not Phase 2's same-named driver test in test_resume.py), the reconcile cases including fault-kept and collected-ungraded, stop-now, drain-file removal, signal path through the shim (AC-2.3 ii/iv/v/vi; phase AC 2, unit side)
+{ for t in 'test_cycle.*test_kill_and_resume_repeats_no_finished_slot' test_reconcile_adopts_running_trial_factory test_reconcile_collects_exited_factory_with_instance_end test_reconcile_records_lost_factory_interrupted test_reconcile_skips_fault_kept test_reconcile_grades_collected_ungraded_attempt test_signal_stop_now_records_interrupted test_drain_file_honoured_and_removed; do ./evals test --tier unit -k "$t" 2>&1; done; ./evals test --tier shim -k test_shim_forwards_signals_and_maps_runtime_exit 2>&1; } | grep -cE '^tier=(unit|shim) ran=[1-9][0-9]* failed=0 skipped=0$'
+# Expected: 9
 ```
 ```bash
 # 3. Usage-limit detectors: gap check (waited-out limit rejected, tool time busy), two-attempt breaker -> exit 0 reason=usage_limit, canary classification, six-value limit enum, caps before each trial (AC-2.3 iii, AC-2.5 iii; phase AC 3, unit side)
@@ -2774,7 +2883,7 @@ python3 -I -c 'import tomllib; p = tomllib.load(open("predictions/smoke.toml", "
 ```
 ```bash
 # 8. `plan` prints the plan and projected lines and stops; `status` prints its five lines; neither needs a runtime (M14, AC-10.2 i, AC-9.6 ii)
-ev() { python3 -I -S -c 'import sys, runpy; sys.path.insert(0, "src"); sys.argv = ["evals"] + sys.argv[1:]; runpy.run_module("evals", run_name="__main__")' "$@"; }; echo "$(ev plan --cycle smoke 2>/dev/null | grep -c -E '^(plan|projected) ') $(ev status 2>/dev/null | grep -c -E '^(cycle|progress|last-stop|orphans|store) ')"
+ev() { python3 -I -S -c 'import sys, runpy; sys.path.insert(0, "src"); sys.argv = ["evals"] + sys.argv[1:]; runpy.run_module("evals", run_name="__main__")' "$@"; }; r="$(ev plan --cycle smoke 2>/dev/null | grep -c -E '^(plan|projected) ' || true) $(ev status 2>/dev/null | grep -c -E '^(cycle|progress|last-stop|orphans|store) ' || true)"; echo "$r"; test "$r" = "2 5"
 # Expected: 2 5
 ```
 ```bash
@@ -2814,7 +2923,7 @@ for t in test_kill_and_resume_adopts_live_trial_factory test_injected_usage_limi
 - Worktree ids are only 24 bits (`$A/internal/worktree/worktree.go:398-405`; about 0.27% birthday odds at 300 trials). perfeval groups transcript dirs by basename across roots (perfeval.py:190-198), so the view must refuse a worktree-id collision as well as an instance-id one (phase-7.md H-5; integration.md L221-224).
 - `--instances` is ignored by `runs` and `children`, and `gate` without `--report` reads every grader session (perfeval.py:478-479, L564, L951-952). The view selects by construction (phase-7.md D-14; phase-9.md L49).
 - perfeval's `main_by_step` parts are IE-weighted (`output` × 5, `cache_read` × 0.1; perfeval.py:34, 318-323). `test_breakdown_reconciles_with_volume` must divide by `IE_WEIGHTS` (phase-7.md H-14). Its keys are AGPL step titles and free-text sub-agent descriptions and file names (perfeval.py:255-261, 732). Only step ids may enter a tracked record (design-doc L428, L553; H-15). The 14-field Verdict is prose (SKILL L192-207) and belongs in the raw store only (H-16).
-- Records are immutable (design-doc L553-554), and the trial record is written at step 8 (L310). A `breakdown` therefore has to be computed before the record exists, which is why perfeval runs in the control container on the extracted bundle; that needs no `af` (phase-7.md H-13). The control image needs perfeval copied from the pin, because no agentfactory source may be tracked (design-doc L434-435).
+- Records are immutable (design-doc L553-554), and the trial record is written at step 8 (L310). A `breakdown` therefore has to be computed before the record exists, which is why perfeval runs in the control container on the extracted bundle; that needs no `af` (phase-7.md H-13). perfeval is read from Phase 2's pinned clone under git-ignored `var/cache/agentfactory/<commit>/` (File 14), because no agentfactory source may be tracked (design-doc L434-435).
 - An L1 container alone cannot run the skill's Setup (phase-7.md H-1). It needs:
   - `.agentfactory/factory.json` for `af root` (`$A/internal/config/root.go:11-31`);
   - `agents.json` and a startable issue store for `af agents list` (`agents.go:146`, `mcpstore.go:34-46`; otherwise FORMULA is empty and the skill stops, SKILL L48);
@@ -2924,7 +3033,7 @@ Blockers gating container-tier ACs: B1, B2
 ### Required Changes
 **Scope notes.**
 - Moves that land here:
-  - M1: this phase extends Phase 2's `configs.admit`. The id scheme is unchanged: `config_id` = sha256 of canonical JSON {agent, runner, formula_digest or template_digest, resolved profile map}. `parent`, `changed_factor` and `origin` are not part of the identity, so the planted arm and an equal step-down candidate share one id and take two manifest roles.
+  - M1: this phase extends Phase 2's `configs.admit`. The id scheme is unchanged: `config_id` = the first 16 hex of the sha256 of canonical JSON {agent, runner, formula_digest or template_digest, resolved profile map} (Phase 2 `configs.config_id`). `parent`, `changed_factor` and `origin` are not part of the identity, so the planted arm and an equal step-down candidate share one id and take two manifest roles.
   - M4: the dashboard lives at `dashboard/index.html`, outside `results/`.
   - M12: `model-cutoffs.json` is Phase 5's file; this phase only adds entries.
   - M15: the classifier reuses Phase 6's `claude -p` fault fixtures.
@@ -2940,14 +3049,15 @@ Blockers gating container-tier ACs: B1, B2
 - **new file**: the key-to-factor table (phase-8.md #31). `admit`, the allow-list and the display name all read it.
 ```json
 {"v":1,
- "factors":{"model":["ANTHROPIC_MODEL"],"thinking_level":["CLAUDE_CODE_EFFORT_LEVEL"],
+ "factors":{"model":["ANTHROPIC_MODEL"],"effort":["CLAUDE_CODE_EFFORT_LEVEL"],
             "subagent_model":["CLAUDE_CODE_SUBAGENT_MODEL","CLAUDE_CODE_SUBAGENT_MODEL_FORCE"],
             "formula_version":["formula_digest"]},
  "named_kinds":{"no_formula":["runner","template_digest"]},
  "context_keys":["CLAUDE_CODE_AUTO_COMPACT_WINDOW","CLAUDE_CODE_MAX_CONTEXT_TOKENS"],
  "must_be_unset":["CLAUDE_CODE_DISABLE_1M_CONTEXT","DISABLE_COMPACT"]}
 ```
-- The profile allow-list is derived from this file and equals exactly 6 keys: the 4 profile keys of `factors` plus the 2 `context_keys`. That adds `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to api.md L234-236 (phase-8.md #1). Phase 2's allow-list constant is replaced by this derivation.
+- The profile allow-list is derived from this file and equals exactly 6 keys: the 4 profile keys of `factors` plus the 2 `context_keys`. Phase 2's `ALLOWED_PROFILE_KEYS` already holds these same 6 keys (it added `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to api.md L234-236's five; phase-8.md #1). This phase derives the constant from this file, and its value does not change.
+- The factor name `effort` is the value Phase 5's cheapest record already uses (`"changed_factor":"effort"`, Phase 5 File 10 and its AC 8).
 
 **File 2: `src/evals/data/cost-tiers.json`** (new)
 - **new file**: `{"v":1,"lowest":1,"agents":{"fable-implement":1},"held_quality":{"screen-v1":"quality_held","promotion-v1":"promoted"}}`.
@@ -2959,7 +3069,7 @@ Blockers gating container-tier ACs: B1, B2
   - The values are operator data and were not taken from any source.
 
 **File 3: `src/evals/data/model-cutoffs.json`** (modify — created by Phase 5)
-- Add an entry, in Phase 5's shape and origin-labelled, for every model id that a record of this phase names and that is missing: `claude-haiku-5-5` for the sub-agent-only row.
+- Add an entry, in Phase 5's shape and origin-labelled, for every model id that a record of this phase names and that is missing. Today none is missing: Phase 5's file already lists `claude-haiku-5-5`, the sub-agent-only row's model, beside `claude-opus-5-5`.
 - The synthesis notes that all four current models have a June 2026 cutoff (phase-6.md L85; DD/C12).
 - A model with no entry stays refused, never treated as post-cutoff (phase-8.md #36).
 
@@ -2972,30 +3082,38 @@ Blockers gating container-tier ACs: B1, B2
 **File 5: `src/evals/configs.py`** (modify — created by Phase 2, extended by Phase 5)
 - **`admit`**: extend it to the full rule set. Signature, with the cycle under admission added because the prediction and item-date checks are per cycle:
 ```python
-def admit(config: Config, baseline: Config, records: Records, cycle: CycleDraft) -> list[Refusal]
-# Refusal = (code: str, values: dict) — enumerated codes only, no free text (T5, L603)
-# codes kept from Phase 2: key_not_allowed, credential_key, context_keys_differ, prediction_missing, end_class_table_mismatch
-# codes added here: two_factors, no_factor, changed_factor_mismatch, profile_differs_for_no_formula,
-#                   effort_not_flag_valid, higher_tier_without_decision, cross_model_pre_cutoff, model_cutoff_unknown
+def admit(config: Config, baseline: Config, records: Records, cycle: CycleManifest | None) -> list[Refusal]
+# Refusal is Phase 2's type (code, value) — enumerated codes only, no free text (T5, L603)
+# codes kept, spelled as their defining phase spells them:
+#   Phase 2: profile-key-not-allowed, billing-key-present, proxy-key-present, context-keys-differ,
+#            prediction-missing, prediction-hash-mismatch, agent-not-shipped
+#   Phase 3: end-class-table-missing, end-class-table-unclassified, price-unknown-model
+#   Phase 5: unknown-model-cutoff, item-not-after-cutoff (date_refusals), and its effort-value refusal
+# codes added here: two-factors, no-factor, changed-factor-mismatch, profile-differs-for-no-formula,
+#                   higher-tier-without-decision
 ```
+- This signature replaces Phase 2's keyword form `admit(cfg, *, baseline, registry, predictions_path, prediction_hash)`. The registry, the prediction path and its hash now come from `records` and `cycle` (Phase 2's `CycleManifest` with Phase 6's `prediction_path` and `prediction_sha256`), and every Phase 2, 3 and 5 refusal keeps its code and its test.
+- **Pilot path.** `cycle=None` replaces Phase 5's `predictions_path=None, prediction_hash=None` (phase-5 File 3, `item_ops.pilot`), and only `item_ops.pilot` passes it. It skips the prediction clause (`prediction-missing`, `prediction-hash-mismatch` and the per-row match below) and the per-cycle date rule. Every profile, factor and tier check still runs. The pilot's two configurations, baseline and cheapest, differ only in effort, so `models_of(config) == models_of(baseline)` and the date rule would not apply anyway. `item_ops.pilot` is changed to the four-argument call in this phase, and Phase 5's pilot tests keep passing unchanged.
 - **`factors(config, baseline) -> list[str]`**, which diffs resolved maps by key and never by name:
-  - Compare every allow-listed key. An absent key differs from a present one (phase-8.md #33). Any context-key difference gives `context_keys_differ`.
+  - Compare every allow-listed key. An absent key differs from a present one (phase-8.md #33). Any context-key difference gives Phase 2's `context-keys-differ`.
   - Changed keys map to factors through File 1, so SUBAGENT_MODEL plus FORCE count as one factor.
   - A changed `formula_digest` is `formula_version`.
   - A differing runner or `template_digest` is the named kind `no_formula`. It falls outside the one-factor rule but requires `profile == baseline.profile` (C-WE-E2; OQ5 reading).
   - The result must be exactly one factor, or `no_formula`, and must equal the record's `changed_factor`.
-- **Prediction per row.** Proposed reading (for human outline review): every manifest row except the baseline needs an entry keyed by `config_id` in `predictions/<cycle>.toml`. That covers candidates, the no_formula row and the planted-regression arm. The baseline is the reference every prediction is relative to (phase-8.md #37; C-T-10 L73).
+- **Prediction per row.** Proposed reading (for human outline review): every manifest row except the baseline needs a `[[row]]` entry in `predictions/<cycle>.toml` (Phase 6 File 4 schema) whose `role` equals the manifest row's role (Phase 6's enum `candidate | planted_regression | no_formula`). That covers candidates, the no_formula row and the planted-regression arm. The baseline is the reference every prediction is relative to (phase-8.md #37; C-T-10 L73).
+  - This phase adds a `config_id` field to `[[row]]` in prediction schema version 2 (`v = 2`; Phase 6's `rules.parse_prediction` dispatches on `v`). With it, two rows of one role in one cycle can be told apart. Version 2 also accepts a file with no `[[row]]` table, read as an empty row list. Phase 8's run 1 writes such a file when it accepts no candidate. Phase 6's committed version-1 files are not rewritten. A row without `config_id` matches only when its role holds one configuration.
+  - A missing entry gives Phase 2's code `prediction-missing`.
 - **Cost tier** (AC-4.5): when `tier(config.agent) > lowest`, `admit` requires a matching held-quality decision on a lower-tier agent (File 2).
-- **Date rule**: wire in Phase 5's function.
-  - Proposed reading (for human outline review), phase-8.md #30: a configuration's models are `{ANTHROPIC_MODEL} ∪ {CLAUDE_CODE_SUBAGENT_MODEL if set}`. Observed built-in sub-agent models are checked by `identity`/`comparable`, not here, because the unforced baseline already routes some built-in sub-agents to Haiku.
-  - When `models(config) ∪ models(baseline)` holds more than one id, every cycle item's three dates must be later than every model's cutoff. Otherwise `admit` returns `cross_model_pre_cutoff`; an unknown id returns `model_cutoff_unknown`.
-- **`effort_not_flag_valid`**: refuse a no_formula row whose `CLAUDE_CODE_EFFORT_LEVEL` is `auto`, because `--effort` rejects it (phase-8.md #27).
+- **Date rule**: wire in Phase 5's `date_refusals(config, baseline, items, cutoffs)` over the cycle's items, unchanged.
+  - Phase 5's `models_of(config)` is `{ANTHROPIC_MODEL} ∪ {CLAUDE_CODE_SUBAGENT_MODEL if set}` (phase-8.md #30). Observed built-in sub-agent models are checked by `identity`/`comparable`, not here, because the unforced baseline already routes some built-in sub-agents to Haiku.
+  - Phase 5's condition governs: when `models_of(config) != models_of(baseline)`, every item's three dates must be later than every model's cutoff. Otherwise it returns `item-not-after-cutoff`, and an id with no cutoff row returns `unknown-model-cutoff`.
+- **`auto` effort**: Phase 5's effort validation (`low, medium, high, xhigh, max`) already refuses `auto` for every row, including no_formula, whose `--effort` flag rejects it (phase-8.md #27). This phase adds no code for it.
 - **Builders**:
   - `build_no_formula(baseline, template_digest) -> Config`: runner `no_formula`, `formula_digest: null`, baseline profile, `changed_factor: "no_formula"`, `parent: baseline.config_id`.
   - `build_subagent_only(baseline, subagent_model) -> Config`: the baseline profile plus `CLAUDE_CODE_SUBAGENT_MODEL=<m>` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE="1"` (gap 6, DD L826); `changed_factor: "subagent_model"`.
   - `display_name(config, observed)` follows the grammar at api.md L231.
 - **`next_rows(current_best, records) -> list[Config]`** (scale.md D4.7 L209): returns the baseline, the no_formula row and the next step down. Thinking level is stepped before model. A model step is only proposed when `admit` passes the date rule, which under OQ14's reading means none in increment 2.
-- `changed_factor` uses Phase 2's schema enum (`thinking_level|model|subagent_model|formula_version|no_formula`). Phase 5's cheapest record must use the same value (phase-6.md L478 drafted `"effort"`).
+- `changed_factor` enum: Phase 2's schema enum `effort|model|subagent_model|formula_version|no_formula`, used unchanged. `admit` checks the record's value against `factors` (`changed-factor-mismatch`). `effort` is the thinking-level factor, so Phase 5's cheapest record and its AC 8 stay valid. Phase 8's candidates use `formula_version` and the profile factor names.
 
 **File 6: `configs/<config_id>.json`** (new: two records)
 - **no_formula row**: agent `fable-implement`, the baseline map from `.agentfactory/models.json:94-99` re-created as data (never read from that file), and the `template_digest` of the runner spec (File 8).
@@ -3003,9 +3121,10 @@ def admit(config: Config, baseline: Config, records: Records, cycle: CycleDraft)
 - Both records are written once with `store`'s exclusive create from the File 5 builders. `test_committed_config_records_rebuild_identically` rebuilds them and compares bytes.
 
 **File 7: `src/evals/schema.py`** (modify — created by Phase 2)
-- Configuration record: add the optional `template_digest` field.
-- `RunEnd.reason` and trial `conditions.end_signal`: add the value `process_exit` (phase-8.md #6), next to `usage_limit` (phase-7.md D-18).
-- Manifest rows: add the role labels `comparison | instrument_planted | noise_floor`, so one `config_id` can hold two roles (#32).
+- Configuration record: add the optional `template_digest` field. Phase 2's `changed_factor` enum is used unchanged (null on the shipped baseline).
+- Trial record: for `runner == "no_formula"`, the `observed` agentfactory fields are null. These are, by Phase 3 File 12's names, `af_version`, `af_commit`, `input_digest` (read from af's `instance_start` key `sling_digest`), `formula_digest_start` and `formula_digest_end`. `template_digest` is required in their place (T8 L606). Phase 2's `test_trial_record_schema_requires_identity` is extended to accept exactly this case, and still refuses a null af field on an `af_sling` trial.
+- `RunEnd.reason` and trial `conditions.end_signal`: add the value `process_exit` (phase-8.md #6), beside Phase 3's `instance_end`, `over_cap`, `stall`, `infra:<class>` and `interrupted`.
+- Manifest: no change. This phase reads Phase 2's `rows: [{config_id, roles: [<role>, …]}]` field as defined there. Roles use Phase 6's vocabulary: `baseline` (its side-cycle `roles`) and `candidate | planted_regression | no_formula` (its prediction `role` enum). A row holds a list, so one `config_id` can take two roles (#32), for example the planted arm and an equal step-down candidate. Exactly one row has the role `baseline`. The noise floor is the baseline's own repeat runs (Phase 2 plan), not a row.
 - All additions bump the schema version. No existing record is rewritten.
 
 **File 8: `src/evals/runners.py`** (modify — created by Phase 3)
@@ -3035,6 +3154,7 @@ def template_digest(text: str, s: Settings) -> str:
 - **`wait`**: the terminal status comes from the monitor in no_formula mode (File 9). It returns `RunEnd(reason="process_exit", exit_code, result_subtype)` or one of the existing reasons (cap, stall, usage limit, infra).
 - **`collect`**:
   - One diff function serves both runners (phase-8.md #28): `diff_trees(start_tree, end_tree, exclude)`. For no_formula, `end_tree` = `git write-tree` of the working tree, taken under a temporary `GIT_INDEX_FILE` after `git add -A`. For af_sling it is the delivered head from Phase 3. Both use the same exclusions (`af-managed-paths.json`, M8).
+  - The function sets `GIT_INDEX_FILE` itself, on top of the env it is given. Phase 1's hermetic `tests/unit/gitenv.py` drops `GIT_INDEX_FILE`, so the variable must never be inherited, or `test_shared_diff_function_for_both_runners` would diff the real index.
   - The transcript is found by the `session_id` in the stream-json `system/init` event, not by af's directory naming (phase-8.md #29).
   - The bundle adds the stream-json stdout. It has no step records and an empty breakdown block (integration.md L129-130).
 
@@ -3044,14 +3164,14 @@ def template_digest(text: str, s: Settings) -> str:
 
 **File 10: `src/evals/identity.py`, `src/evals/collect.py`** (modify — created by Phase 3)
 - `identity` accepts a no_formula bundle (T8 L606):
-  - agentfactory fields (`af_version`, `af_commit`, `sling_digest`, `formula_digest`) are null by definition, and `template_digest` takes their place;
+  - the agentfactory `observed` fields (Phase 3 File 12 names: `af_version`, `af_commit`, `input_digest`, `formula_digest_start`, `formula_digest_end`) are null by definition, and `template_digest` takes their place;
   - model, effort and speed come from every request and response record of the transcript tree, sub-agents included;
   - `comparable` exempts `runner`/`template_digest` as the factor under test.
 
 **File 11: `src/evals/rules.py`, `src/evals/data/rules.json`** (modify — created by Phase 2, extended by Phases 3 and 6)
 - **`finished`**: for runner `no_formula`, "reached `instance_end`" is replaced by "reached `process_exit` with exit code 0 and a `result` event of subtype `success`". The over-cap-while-busy clause and the gap check are unchanged (DD L312-314).
   - A non-zero exit or an error result goes to the Phase 3 classifier: infrastructure gives `invalid`, and an unknown shape gives `invalid`, never `finished` (DD L333-336).
-  - The `gh` void rule applies unchanged (DD L317; phase-8.md #46).
+  - The `gh` call rule applies unchanged: a non-`pr create` call makes the attempt `invalid` with Phase 2/3's reason `gh-call` (M2; DD L317; phase-8.md #46).
 - **Verdict-3 cell.** Proposed reading (for human outline review), phase-8.md #44:
   - add the rule id `no-formula-v1` to `rules.json`, named in a manifest that has a no_formula row;
   - the no_formula C1 pass count counts items passed in a majority of its repeats (DD L415-416);
@@ -3067,9 +3187,9 @@ def template_digest(text: str, s: Settings) -> str:
 - `run` stops with exit 2 when the manifest has a no_formula row and spike `SNF` has no passing record for the current pins (T11 L609).
 
 **File 13: `src/evals/doctor.py`** (modify — created by Phase 1)
-- New spike `SNF`, run by `./evals doctor --deep` and by `run` when it is required. It writes `var/spikes/<pin>/SNF.json`:
+- New spike `SNF`, run by `./evals doctor --deep` and by `run` when it is required. It writes `var/spikes/<pin>/SNF.json` in Phase 2's spike-record format (`{v, kind:"spike", id, pin, claude_code_version, host_arch, result: pass|fail, rung, checks, started_at, ended_at}`) plus these fields:
 ```json
-{"spike":"SNF","passed":true,"uid":1001,"end_reason":"process_exit","exit_code":0,"result_subtype":"success",
+{"v":1,"kind":"spike","id":"SNF","result":"pass","uid":1001,"end_reason":"process_exit","exit_code":0,"result_subtype":"success",
  "session_id":"…","transcript_files":1,"subagent_transcripts":0,"bg_wait_ceiling_ms":600000,"bg_wait_observed_ms":0,
  "env_api_key_absent":true,"env_auto_memory_disabled":true,"env_fast_mode_disabled":true,"models_per_request":["claude-opus-5-5"]}
 ```
@@ -3082,6 +3202,7 @@ def template_digest(text: str, s: Settings) -> str:
 **File 15: `docker/factory.Dockerfile`** (modify — created by Phase 2; L2/L3 extended by Phase 5)
 - **new target `l3-nf`**: the item's L2, plus the item's starting tree as one commit (the same step L3 uses), plus the L3 posture steps.
   - The posture steps are: root-owned `docker/trial/managed-settings.json` parsed at build together with the `managed-settings.d` drop-ins (deployment.md A-39), the agent user without `sudo`, the real `gh` removed with the stand-in first on PATH, and the root-owned `monitor.py`.
+  - The `sudo` step follows the same S3 decision as `l3` (Phase 3 Files 11 and 21). When the newest S3 record has `sudo: kept-immutable`, `l3-nf` is built with `KEEP_SUDO=1`. The no_formula start then passes `managed_settings_ro=` to `runtime.run`, and asserts the read-only managed-settings mount in place of "`sudo -n true` fails". `test_no_formula_image_controls` checks whichever posture the S3 record selects.
   - The variant has no factory initialisation, no `af install --agents` and no formula-store write.
   - Proposed reading (for human outline review), phase-8.md #5 and deployment.md L154: keep every L3 control; trials use the same provider-only egress network and the same token path.
   - Factor the posture steps into one shared script that both targets run, so the two cannot drift.
@@ -3090,27 +3211,27 @@ def template_digest(text: str, s: Settings) -> str:
 - **new**:
   - `dashboard_data(records) -> dict`, the exact object embedded in the page;
   - `render_dashboard(data) -> str`;
-  - `write_dashboard(root=".")`, called by `./evals report [CYCLE]` (L521) after `reports/<cycle>.md`, writing `dashboard/index.html`.
-- Embedded data is `<script type="application/json" id="evals-data">` holding canonical JSON (sort_keys, `separators=(",",":")`, `ensure_ascii`, `allow_nan=False`), with `<`, `>` and `&` written as `<`, `>` and `&`. No generation timestamp is written.
+  - `write_dashboard(root=".")`, called by `./evals report [CYCLE]` (L521) after `reports/<cycle>.md`, writing `dashboard/index.html`. It runs on every `report` call, including one with no cycle on record (empty leaderboards, banner shown), so the file exists after any `./evals report`.
+- Embedded data is `<script type="application/json" id="evals-data">` holding canonical JSON (sort_keys, `separators=(",",":")`, `ensure_ascii`, `allow_nan=False`), with every `<`, `>` and `&` written as the JSON escapes `<`, `>` and `&`, so `</script>` can never occur inside it. No generation timestamp is written.
 ```json
 {"v":1,"banner":"set unproven",
  "leaderboards":{"implementing":{"agents":["fable-implement"],"points":[{"config_id":"…","display":"…","runner":"af_sling|no_formula",
    "quality":0.6,"quality_n":[6,10],"wall_ms_median":0,"busy_ms":{"min":0,"median":0,"max":0},"repeats":3,"baseline":true,"current_best":true}]}},
  "agents":{"fable-implement":{"trend":[{"cycle":"…","quality":0.6,"busy_ms_median":0,"tokens":0,"list_price_usd":0.0}],
-   "current_best":"<config_id>","candidates":[{"config_id":"…","outcome":"rejected","rule":"screen-v1","condition":"<enum>","value":0}]}},
+   "current_best":"<config_id>","candidates":[{"config_id":"…","outcome":"reject","rule":"screen-v1","condition":"<enum>","value":0}]}},
  "cycles":{"<cycle>":{"totals":{},"trials":[{"trial_id":"…","href":"../results/<cycle>/trials/<trial_id>.json","status":"finished","bundle":"present|absent"}]}}}
 ```
 - Each page section is a leaderboard per agent kind (inline SVG scatter), the agent page, the cycle page (Phase 6 totals, AC-9.6) and the trial list.
-  - Every section carries the `set unproven` banner until an `agreement` record exists (AC-3.9(iv); L764).
+  - Every section carries the `set unproven` banner until an `agreement` record exists that could have failed (AC-3.9(iv); risk L764). This phase writes no `agreement` record, so the banner is always shown; Phase 9's `rules.set_unproven` later decides when it lifts.
   - There is no cross-kind table or chart (AC-9.3).
   - The SVG is drawn by the generator, so the page needs no JS. Floats use fixed formatting and points are sorted by `config_id`. Fonts use the system stack only (no `@font-face`).
 - Proposed readings (for human outline review):
   - quality = C1 pass share over common items, with an item passed when it passes in a majority of repeats;
   - the x-axis is median wall-clock, as AC-9.2(ii) is worded, with busy time in the table beside it (phase-8.md #41);
-  - only rows in the `comparison` role are plotted. Instrument arms (the planted arm and the noise pair) appear in a cycle-page instrument table, not as leaderboard points (#41);
+  - only manifest rows whose `roles` include `baseline`, `candidate` or `no_formula` are plotted. A row whose only role is `planted_regression` appears in a cycle-page instrument table beside the baseline noise floor, not as a leaderboard point (#41);
   - current best = the latest promote or restore `decision`, or the baseline when none exists (#20);
-  - candidate reasons render from enumerated decision conditions (T5 L603). Promotion reasons arrive with Phase 8 (#21);
-  - bundle presence is computed from `var/raw/<cycle>/<trial_id>.tar.xz`. Private items show `private store: present|absent` with no path (#39; DD L585-586).
+  - candidate reasons render from enumerated decision conditions (T5 L603), and `outcome` copies the decision record's `outcome` value (`promote|reject`, the vocabulary Phase 8's `promotion-v1` records also use). Promotion reasons arrive with Phase 8 (#21);
+  - bundle presence is computed from `var/raw/<cycle>/<trial_id>.tar.xz`. Private items show `private store: present|absent` with no path (#39; DD L585-586). This is an existence check (`os.path.exists`) only, never an open, and it is the one `var/` access AC-9.5 (DD L148) requires. Phase 6's `test_report_builds_from_tracked_records_only` is extended to allow exactly this check in the dashboard path, and it still refuses any read of `var/` or `$EVALS_PRO_DATA` content.
 - No absolute path and no value of `HOME` or `EVALS_PRO_DATA` is rendered. No cross-model row is labelled, because such rows are refused instead (phase-8.md #13).
 - The Markdown report gains invalid and void counts per runner (#46).
 
@@ -3139,10 +3260,11 @@ def template_digest(text: str, s: Settings) -> str:
 - `test_admit_refuses_key_outside_allow_list` (FORCE accepted; e.g. `HTTPS_PROXY` refused)
 - `test_admit_refuses_api_key_with_value`
 - `test_admit_refuses_higher_tier_without_decision` (synthetic tier-2 agent; DD L118)
-- `test_admit_refuses_cross_model_pre_cutoff`
-- `test_admit_refuses_unknown_model_cutoff`
+- `test_admit_refuses_cross_model_pre_cutoff` (through the four-argument `admit`; Phase 5's `test_cross_model_date_rule` tests `date_refusals` alone)
+- `test_admit_refuses_unknown_model_cutoff` (same, against Phase 5's `test_unknown_model_cutoff_refused`)
 - `test_factor_keys_allow_list_is_six_keys`
 - `test_committed_config_records_rebuild_identically`
+- Three of these names are Phase 2's tests in `tests/unit/test_configs.py`: `test_admit_refuses_missing_prediction`, `test_admit_refuses_context_key_mismatch` and `test_admit_refuses_api_key_with_value`. They are extended in place (per-row prediction by role and `config_id`; absent vs present; the four-argument signature), not defined a second time in `test_admit.py`.
 
 **File 20: `tests/unit/test_no_formula.py`** (new)
 - `test_no_formula_argv_has_stream_json_and_verbose`
@@ -3194,17 +3316,18 @@ for t in test_admit_rejects_two_factor_difference test_admit_treats_subagent_mod
 for t in test_admit_refuses_context_key_mismatch test_admit_refuses_key_outside_allow_list test_admit_refuses_api_key_with_value test_admit_refuses_higher_tier_without_decision test_admit_refuses_cross_model_pre_cutoff test_admit_refuses_unknown_model_cutoff test_factor_keys_allow_list_is_six_keys test_committed_config_records_rebuild_identically; do ./evals test --tier unit -k "$t" 2>&1 | tail -1; done | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 8
 
-# 3. Committed configuration records: exactly one no_formula row (no formula digest, 64-hex template digest), one forced sub-agent-only row, and every record within the 6-key allow-list with both context keys present
+# 3. Committed configuration records: exactly one no_formula row (no formula digest, 64-hex template digest), one forced sub-agent-only row, and every record (Phase 5's baseline and cheapest plus this phase's two, so at least 4) within the 6-key allow-list with both context keys present
 python3 -I - <<'EOF'
 import json, glob
 A = {'ANTHROPIC_MODEL','CLAUDE_CODE_EFFORT_LEVEL','CLAUDE_CODE_SUBAGENT_MODEL','CLAUDE_CODE_SUBAGENT_MODEL_FORCE','CLAUDE_CODE_MAX_CONTEXT_TOKENS','CLAUDE_CODE_AUTO_COMPACT_WINDOW'}
 X = {'CLAUDE_CODE_MAX_CONTEXT_TOKENS','CLAUDE_CODE_AUTO_COMPACT_WINDOW'}
 C = [json.load(open(f)) for f in sorted(glob.glob('configs/*.json'))]
 nf = [c for c in C if c['runner'] == 'no_formula']
-sa = [c for c in C if c['changed_factor'] == 'subagent_model']
-print(len(nf) == 1 and nf[0]['formula_digest'] is None and len(nf[0].get('template_digest') or '') == 64,
-      len(sa) == 1 and sa[0]['profile'].get('CLAUDE_CODE_SUBAGENT_MODEL_FORCE') == '1',
-      len(C) >= 5 and all(set(c['profile']) <= A and X <= set(c['profile']) for c in C))
+sa = [c for c in C if c.get('changed_factor') == 'subagent_model']
+r = (len(nf) == 1 and nf[0].get('formula_digest', 'absent') is None and len(nf[0].get('template_digest') or '') == 64,
+     len(sa) == 1 and sa[0]['profile'].get('CLAUDE_CODE_SUBAGENT_MODEL_FORCE') == '1',
+     len(C) >= 4 and all(set(c['profile']) <= A and X <= set(c['profile']) for c in C))
+print(*r); raise SystemExit(0 if all(r) else 1)
 EOF
 # Expected: True True True
 
@@ -3217,14 +3340,14 @@ for t in test_dashboard_has_no_external_request test_dashboard_series_match_reco
 # Expected: 9
 
 # 6. The no-external-load check is a parser, not a grep: planted CDN script + CSS url() count 2; an inline-SVG page with xmlns counts 0
-echo "$(python3 -I tests/tools/noext.py tests/fixtures/dashboard/external-loads.html) $(python3 -I tests/tools/noext.py tests/fixtures/dashboard/inline-svg-clean.html)"
+r="$(python3 -I tests/tools/noext.py tests/fixtures/dashboard/external-loads.html) $(python3 -I tests/tools/noext.py tests/fixtures/dashboard/inline-svg-clean.html)"; echo "$r"; test "$r" = "2 0"
 # Expected: 2 0
 
 # 7. Phase AC 3 (mechanical; replaces the manual offline browser check): the dashboard regenerated from the tree's tracked records is byte-identical across two runs, makes zero external loads, and regeneration modifies or deletes nothing under results/
 R='import sys, runpy; sys.path.insert(0, "src"); sys.argv = ["evals", "report"]; runpy.run_module("evals", run_name="__main__")'; python3 -I -S -c "$R" >/dev/null 2>&1; a=$(sha256sum < dashboard/index.html); python3 -I -S -c "$R" >/dev/null 2>&1; b=$(sha256sum < dashboard/index.html); test -s dashboard/index.html && [ "$a" = "$b" ] && echo "noext=$(python3 -I tests/tools/noext.py dashboard/index.html) mod=$(git status --porcelain -- results/ | grep -cE '^( M|M |MM| D|D )')"
 # Expected: noext=0 mod=0
 
-# 8. [container tier — needs B1] the l3-nf image keeps every L3 control (managed settings root-owned and parsing, no sudo, gh stand-in, root-owned monitor, provider-only egress) and has no factory initialised
+# 8. [container tier — needs B1] the l3-nf image keeps every L3 control (managed settings root-owned and parsing, no sudo or S3's kept-immutable fallback, gh stand-in, root-owned monitor, provider-only egress) and has no factory initialised
 ./evals test --tier container -k test_no_formula_image_controls 2>&1 | tail -1 | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 1
 
@@ -3238,12 +3361,13 @@ import json, glob, os
 ok = []
 for m in sorted(glob.glob('results/*/manifest.json')):
     d = os.path.dirname(m); M = json.load(open(m))
+    base = [r['config_id'] for r in M.get('rows', []) if 'baseline' in r.get('roles', [])]
     graded = {os.path.basename(f).split('.')[0] for f in glob.glob(d + '/grades/*.json')}
-    T = [json.load(open(f)) for f in glob.glob(d + '/trials/*.json')]
-    ids = {t['requested']['config_id'] for t in T if t['status'] == 'finished' and t['trial_id'] in graded}
+    T = {os.path.basename(f)[:-len('.json')]: json.load(open(f)) for f in glob.glob(d + '/trials/*.json')}
+    ids = {t['requested']['config_id'] for k, t in T.items() if t.get('status') == 'finished' and k in graded}
     C = [json.load(open('configs/%s.json' % i)) for i in sorted(ids)]
-    ok.append(M['baseline_id'] in ids and len(ids) >= 3 and any(c['runner'] == 'no_formula' for c in C))
-print(any(ok))
+    ok.append(len(base) == 1 and base[0] in ids and len(ids) >= 3 and any(c['runner'] == 'no_formula' for c in C))
+print(any(ok)); raise SystemExit(0 if any(ok) else 1)
 EOF
 # Expected: True
 
@@ -3259,7 +3383,7 @@ EOF
 ```
 
 ### Gotchas (from codebase investigation)
-- **The allow-list is short one key.** api.md L234-236 lists 5 keys, but the sub-agent-only profile needs `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` (DD L826). `$CC` holds the string on 16 lines. On 2.1.322 the per-call parameter and the agent definition outrank `CLAUDE_CODE_SUBAGENT_MODEL` unless FORCE=1 is set (phase-8.md #1, L63-84).
+- **api.md's allow-list is short one key.** api.md L234-236 lists 5 keys, but the sub-agent-only profile needs `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` (DD L826). Phase 2's constant already carries all 6; do not shrink it back to api.md's list. `$CC` holds the string on 16 lines. On 2.1.322 the per-call parameter and the agent definition outrank `CLAUDE_CODE_SUBAGENT_MODEL` unless FORCE=1 is set (phase-8.md #1, L63-84).
 - **Do not cite af's documents for sub-agent semantics.** `$A/USING_MODELS.md:37` and `$A/internal/config/models.go:702-704` describe the pre-2.1.251 semantics (phase-8.md #22).
 - **Diffing by key overcounts the sub-agent row.** A per-key diff of resolved maps counts SUBAGENT_MODEL and FORCE as two factors and would wrongly refuse the sub-agent-only row. Map keys through the factor table (phase-8.md #31).
 - **Context keys: absent is not the same as present.**
@@ -3276,7 +3400,7 @@ EOF
 - **Set the background-wait ceiling.** `-p` waits up to 10 idle minutes for background sub-agents unless `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` is set (6 strings in `$CC`). The wait inflates the wall-clock axis of AC-9.2, so set the value explicitly and put it in `template_digest` (phase-8.md #25).
 - **An API key wins under `-p`.** When one is present, `-p` always uses it (snapshot 8b L1165), so the no-API-key assertion of DD L304 must run for this runner too (phase-8.md #45).
 - **Find headless transcripts by session id.** They live under `~/.claude/projects/<cwd with non-alphanumerics replaced by ->/`, while `$SK/scripts/perfeval.py:190-192` globs af naming (phase-8.md #29).
-- **The `gh` void rule applies to the bare model too.** It is not told about the stand-in, so its void rate may differ: show void counts per runner. Whether `autoContinueAtUsageLimit` is honoured in `-p` mode is unverified, so `SNF` and the M15 fixtures should cover it (phase-8.md #46).
+- **The `gh` call rule applies to the bare model too.** It is not told about the stand-in, so its rate of `invalid` attempts with reason `gh-call` (M2) may differ: show invalid and void counts per runner. Whether `autoContinueAtUsageLimit` is honoured in `-p` mode is unverified, so `SNF` and the M15 fixtures should cover it (phase-8.md #46).
 - **no_formula needs its own spike.** dependencies.md L108's "no spike beyond S2" is wrong: S2 proves a TUI `af sling` session, and print-mode error surfaces differ (`api_retry` in stream-json; the `-p` usage-limit signal is undocumented) (phase-8.md #18).
 - **One diff function for both runners.** The two runners grade different artefacts: the delivered head versus the working tree vs the start commit (integration.md L106, L131). Use one diff function so both rows are measured alike (phase-8.md #28).
 - **Config-id collisions.** The planted arm (Opus `low`, Phase 5) and a later step-down candidate at Opus `low` share a resolved map, so they get one id and two manifest roles (M1). The no_formula row differs from the baseline only through `runner` and `template_digest`, so both must be in its id (phase-8.md #32).
@@ -3443,7 +3567,7 @@ S10, the canary and the two-run exit test are container-tier runs of the same co
   - **Recorded:** the first failing condition is `condition` with its `value` and `set`, and `failing` lists every failing condition.
   - **Over-fitting signal:** `overfit_signal` is true when the tuning clauses pass and a held-out clause fails (gap 24 L556-557; design-doc L844).
   - **Loop-produced configuration candidates** must also pass `screen-v1` (scale.md L144-147, which design-doc does not carry; only makes promotion rarer).
-  - **Moved out:** the `agreement_open` refusal (AC-8.4(iii)) is not built here. Phase 9 adds it to this function.
+  - **Moved out:** the `agreement_disagreement_open` refusal (AC-8.4(iii)) is not built here. Phase 9 adds it to this function, ahead of `held_out_missing` in the order above.
 - **`simulate_promotion(noise, params, seed) -> {"p_pass_identical", "p_pass_faster25", "draws", "seed"}`**. Proposed reading (for human outline review), D14:
   - **Noise model:**
     - the per-item pass probability is `(passes+1)/(valid+2)` from the accumulated baseline and current-best repeats, which removes p̂ ∈ {0,1};
@@ -3510,7 +3634,7 @@ Violation = tuple[str, str, str | None]         # (layer: pre|structural|lexical
  "violations":[{"layer":"lexical","rule_id":"gate_step_line","step_id":"<id>"}]}
 ```
 - **`delivery` at `results/<cycle>/deliveries/<config_id>.json`:** `{v, kind:"delivery", config_id, formula_digest, upstream_pr:int, head_sha, base_commit, body_sha256, diff_sha256}`. It is written only after a live PR is opened; a dry run writes no tracked record.
-- **`decision`** gains `rule` values `promotion-v1` and `restore` with the fields above. The `verdict` kind (path fixed by Phase 2, design-doc L564) gains `verdict_digest`, `controller`, `lever_kind` and `target_step_id`. Every string field is an enum, id, digest or timestamp (AC-6.1(ii)).
+- **`decision`** gains `rule` values `promotion-v1` and `restore` with the fields above. The `verdict` kind (path `verdicts/<agent>.<n>.json` fixed by Phase 2, design-doc L564; fields `{cycle, agent, trial_ids, formula_digest, text_sha256, controller}` from Phase 6) gains only `lever_kind` and `target_step_id`. Phase 6's `text_sha256` is the Verdict text digest, and the lever file's `verdict_digest` must equal it; `controller` keeps Phase 6's field. Every string field is an enum, id, digest or timestamp (AC-6.1(ii)).
 
 **File 5: `src/evals/store.py`** (modify — created by Phase 2)
 - **Path helpers** for the two new record paths.
@@ -3533,8 +3657,8 @@ Violation = tuple[str, str, str | None]         # (layer: pre|structural|lexical
 **File 8: `src/evals/configs.py`** (modify — created by Phase 2; extended by Phases 5 and 7)
 - **`current_best(agent, records)`:** the latest `promotion-v1` decision with `outcome=promote`, or the latest `restore` decision; otherwise the shipped baseline (design-doc L133; Phase 7 #20).
 - **`lineage(config_id, records) -> list[str]`:** walks `parent` to the shipped baseline (AC-7.6).
-- **`formula_candidate(parent, digest, verdict_id)`:** `changed_factor="formula"`, `origin={"source":"verdict","verdict":verdict_id}`.
-- **`config_candidate(parent, factor_key, value, origin)`:** factor keys come from Phase 7's `src/evals/data/factor-keys.json`.
+- **`formula_candidate(parent, digest, verdict_id)`:** `changed_factor="formula_version"` (Phase 7's enum and `factor-keys.json` factor name), `origin={"source":"verdict","verdict":verdict_id}`.
+- **`config_candidate(parent, factor_key, value, origin)`:** factor keys come from Phase 7's `src/evals/data/factor-keys.json`, and `changed_factor` is that file's factor name for the key (`effort`, `model` or `subagent_model`).
 - **`next_step_down(current_best, decisions)`:** from scale.md L209.
 - **Admission:** every candidate goes through Phase 7's `admit`, and a refusal gives candidate outcome `admit_refused`.
 - **Existing id:** if the candidate's `config_id` already exists, it is reused and no new `configs/<id>.json` is written (M1: origin is a non-identity field).
@@ -3606,8 +3730,8 @@ Violation = tuple[str, str, str | None]         # (layer: pre|structural|lexical
 - **Live mode:**
   - calls `github` (File 14), opening the PR as a draft from `<fork owner>:evals/<config_id[:12]>` against `main`;
   - writes the `delivery` record.
-- **No merge:** there is no merge call anywhere (AC-7.7(iii)).
-- **Never imported by trial code:** neither `runners` nor `constructor` imports `deliver` (design-doc L97).
+- **No merge:** there is no merge call anywhere (AC-7.7(iii)). AC 7 greps the whole text of `deliver.py` and `github.py`, comments and the body's fixed sentences included, so neither file may contain `/merge`, `merge_method`, `PUT`, `pr merge`, `auto_merge` or `AutoMerge` in any form. The PR body's residual note (Gotcha D2) is worded without them, for example "the harness never completes this pull request".
+- **Never imported by trial code:** neither `runners` nor `constructor` imports `deliver` (design-doc L97). `test_deliver_never_called_from_a_trial` is Phase 2's test in `tests/unit/test_runtime.py`. It is extended here so that the import closure of `runners`, `constructor`, `runtime` and `monitor` holds no `evals.deliver`, and it is not defined a second time in `test_deliver.py`.
 
 **File 14: `src/evals/github.py`** (modify — created by Phase 1). REST over `urllib`, because the control image is stdlib only (G15).
 - **Endpoint allow-list.** Only these templates may be called:
@@ -3621,6 +3745,7 @@ Violation = tuple[str, str, str | None]         # (layer: pre|structural|lexical
 
 **File 15: `src/evals/cycle.py`** (modify — created by Phase 6). One loop step per run (AC-7.8; scale.md L210).
 - **Run 1:** closing the last slot records the stage decisions, runs `improve` (unless `--no-improve`), records the candidates and closes the cycle.
+  - Proposed reading (for human outline review): run 2's cycle can open unattended only if its prediction file exists, because Phase 6's `open_cycle` refuses without `predictions/<cycle>.toml` (C-T-10 L73). So run 1 always writes `predictions/<next cycle id>.toml` after recording its candidates, using Phase 6's next-id rule (newest `main` id with its trailing integer incremented, e.g. `fable-implement-2`). It writes the file in Phase 7's prediction schema version 2 (`v = 2`), because version 1 refuses the `config_id` key. The file has one `[[row]]` per accepted candidate: `role = "candidate"`, `config_id`, `metric = "busy_time_saving"` and `basis = "none"`. When run 1 accepts no candidate, it still writes the file, with no `[[row]]`. Run 2 then opens without a promotion stage instead of refusing with exit 2. `written_at` is before run 2 opens. The operator may replace the file with an analyst range before run 2. The file is counted on the `unpushed` line like any other prediction.
 - **Run 2:**
   - opens a manifest with a `promotion` stage that lists the accepted candidates beside the current best;
   - prints `OC rule=promotion-v1 p_pass_identical=<x> p_pass_faster25=<y> draws=<n> seed=<s>` before the first trial (design-doc L409-410);
@@ -3645,7 +3770,7 @@ Violation = tuple[str, str, str | None]         # (layer: pre|structural|lexical
 
 **File 17: `src/evals/report.py`** (modify — created by Phase 6; extended by Phase 7)
 - **Drift table:** baselines across cycles, naming any change of `claude_code_version`, model or `af_commit` (scale.md L214).
-- **Anchor trend:** per agent, `delta` with `(lo, hi)` (gap 21 L507-508).
+- **Anchor trend:** per agent, `delta` with `(lo, hi)` (gap 21 L507-508), in the Markdown report and as the cumulative trend on the dashboard's agent page (Phase 7's `dashboard_data`, key `agents.<agent>.anchor`), as risk L747 requires.
 - **Exposure:** the held-out exposure count per item on the dashboard (design-doc L491).
 - **Candidates:** the candidates tried, their outcomes and the over-fitting signal. This completes AC-9.4(iii), which Phase 7 left partial.
 
@@ -3654,14 +3779,14 @@ Violation = tuple[str, str, str | None]         # (layer: pre|structural|lexical
   - builds the improve view from a stored tuning cycle;
   - runs the session;
   - passes if `/out/lever.json` validates, and, when `controller=formula`, the store digest changed and `guard` ran.
-- **Record:** `var/spikes/<pin>/S10.json` with `"result":"pass"|"fail"`.
+- **Record:** `var/spikes/<pin>/S10.json` in Phase 2's spike-record format (`{v, kind:"spike", id:"S10", pin, claude_code_version, host_arch, result: "pass"|"fail", rung, checks, started_at, ended_at}`).
 
 **File 19: `src/evals/settings.py`, `evals.toml`** (modify — created by Phase 1)
 - **Values** (the names are already in the M17 registry): `anchor_loss_max = 0.10` (proposed default, D13) and `formula_changes_per_agent = 1`.
 - **Absent:** `EVALS_SANDBOX_*` and `baseline_rerun_every` must stay out (D12).
 
 **File 20: tests** (new)
-- **Unit tests:** `tests/unit/test_guard.py`, `test_promotion.py`, `test_improve.py`, `test_restore.py`, `test_deliver.py`, `test_loop.py`, with the names listed in the ACs. `test_guard` is the design's name (AC-7.3) and covers every `test_guard_*` case.
+- **Unit tests:** `tests/unit/test_guard.py`, `test_promotion.py`, `test_improve.py`, `test_restore.py`, `test_deliver.py`, `test_loop.py`, with the names listed in the ACs. `test_guard` is the design's name (AC-7.3) and covers every `test_guard_*` case. `test_deliver_never_called_from_a_trial` stays Phase 2's (File 13). `test_deliver_body_from_tracked_records_only` also asserts that the body carries `layers_passed` and the fixed sentence that a person must read the change (risk L753). `test_anchor_trend_has_interval` checks both the report and the dashboard data.
 - **Synthetic fixture:** `tests/fixtures/formulas/synthetic.toml` is generated MIT text with no agentfactory content (AC-1.1). It has:
   - three title-gates and one table-only gate;
   - an indented fence with column-0 content;
@@ -3677,7 +3802,7 @@ Violation = tuple[str, str, str | None]         # (layer: pre|structural|lexical
     - `T_TU` is found at least once;
     - host side: `<runtime> inspect --format '{{len .Mounts}}'` is 0, and `env` has no GitHub token.
   - `test_improve_view_holds_tuning_bundles_only`.
-  - `test_guard_on_pinned_formula`: reads the pinned text from the L1 image at test time, never writing it to the checkout; accepts parent == parent; rejects the four phase mutations; accepts the two benign edits.
+  - `test_guard_on_pinned_formula`: reads the pinned text from the L1 image at test time and holds it in memory, never writing it to a tracked path (only Phase 1's git-ignored `var/tmp/test-<pid>` TMPDIR may hold a copy); accepts parent == parent; rejects the four phase mutations; accepts the two benign edits.
 
 ### Acceptance Criteria
 ```bash
@@ -3722,7 +3847,7 @@ for t in test_improve_view_holds_tuning_bundles_only test_held_out_canary_not_fi
 # Expected: pass
 
 # 11. [container tier — needs B1, B2] two consecutive unattended runs: run 1 ends with an accepted candidate record, run 2 with a promotion-v1 promote/reject naming its condition and both operating characteristics; with --dry-deliver and no delivery token, nothing is opened upstream (read-only GETs before and after) (design-doc L1042; AC-7.8, AC-INC-3)
-U=$(git -C "$A" remote get-url origin | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##')
+U=$(sed -n 's/^url=//p' agentfactory.pin | sed -E 's#^(https://github\.com/|git@github\.com:)##; s#\.git$##'); test -n "$U"
 p0=$(gh api "repos/$U/pulls?state=all&per_page=1" --jq '.[0].number // 0'); f0=$(gh api "repos/$U/forks" --jq length)
 c1=$(env -u EVALS_DELIVERY_TOKEN_FILE ./evals run --dry-deliver </dev/null 2>&1 | tail -1 | sed -nE 's/^STOP reason=complete cycle=([^ ]+) .*$/\1/p')
 c2=$(env -u EVALS_DELIVERY_TOKEN_FILE ./evals run --dry-deliver </dev/null 2>&1 | tail -1 | sed -nE 's/^STOP reason=complete cycle=([^ ]+) .*$/\1/p')
@@ -3735,7 +3860,7 @@ acc = {c.get("candidate_config_id") for c in load("results/%s/candidates/*.json"
 pv = [d for d in load("results/%s/decisions/*.json" % c2) if d.get("rule") == "promotion-v1" and d.get("outcome") in ("promote", "reject")] if c2 else []
 ok = (all(x.isdigit() for x in (p0, p1, f0, f1)) and p0 == p1 and f0 == f1 and c1 and c2 and c1 != c2 and acc and pv
       and all(d.get("candidate_config_id") in acc and d.get("condition") and {"p_pass_identical", "p_pass_faster25"} <= set(d.get("oc", {})) for d in pv))
-print("OK" if ok else "FAIL")' "$c1" "$c2" "$p0" "$p1" "$f0" "$f1"
+print("OK" if ok else "FAIL"); sys.exit(0 if ok else 1)' "$c1" "$c2" "$p0" "$p1" "$f0" "$f1"
 # Expected: OK
 ```
 
@@ -3837,7 +3962,7 @@ Blockers gating container-tier ACs: B1, B2. B5 gates only the live refresh miner
 | six_sigma_gaps.md | Gap 25: AC-8.4 asks for a ranking from one configuration | L564-578 | Pairing of baseline and current best, sign-reversal definition, "a result that could have failed", low power with a few tasks |
 | api.md | D1.3 Internal seams | L118-183 | `Constructor.image/start`, `Runner.collect -> Collected`, `Grader.kind/validate/grade` (no model call), pure `plan`, `decide` |
 | api.md | D1.6 Settings | L252-277 | `full_size_every`, `refresh_every` "set at increments 3 and 4" (no defaults); the two GitHub credentials are separate settings |
-| data.md | D2.3 Record kinds | L53-132 | L64 `agreement` record at `results/<cycle>/agreement.json`; item events under `items/<kind>/events/` |
+| data.md | D2.3 Record kinds | L53-132 | L64 `agreement` record (data.md's `results/<cycle>/agreement.json` is superseded by Phase 2's `results/<cycle>/agreements/<n>.json`); item events under `items/<kind>/events/` |
 | data.md | D2.5 Items and the split | L165-210 | Item record fields (implementing only), `split.json`, admission from events, pilot side cycle, retirement, option D (generated items) rejected |
 
 ### Current State (files to read for context)
@@ -3850,7 +3975,7 @@ Blockers gating container-tier ACs: B1, B2. B5 gates only the live refresh miner
 | `src/evals/item_ops.py`, `src/evals/data/model-cutoffs.json`, `items/implementing/` | — | absent; Phase 5 creates them (validate, pilot with a hard trial count per M13, cap function with N_full = 3) |
 | `src/evals/{cycle,report}.py`, `reports/<cycle>.md` | — | absent; Phase 6 creates them (`plan`/`used` lines, `set unproven` label, report outside `results/` per M4) |
 | `src/evals/rules.py` `promotion-v1`; `schema.py` kinds `candidate`, `delivery` | — | absent; Phase 8 adds them (M16) |
-| `src/evals/{settings,cli,doctor,github}.py`, `evals.toml` | — | absent; Phase 1 creates them (settings registry already names `full_size_every`, `refresh_every` per M17; `github.py` REST over urllib; read credential proposed as `EVALS_GITHUB_READ_TOKEN_FILE`, phase-1.md L255) |
+| `src/evals/{settings,cli,doctor,github}.py`, `evals.toml` | — | absent; Phase 1 creates them (settings registry already names `full_size_every`, `refresh_every` per M17; `github.py` REST over urllib; read credential `EVALS_GITHUB_READ_TOKEN_FILE` already registered, used by `github.read_ruleset`) |
 | `$S/fable-review.formula.toml` | L88-97, L171-172, L342-344, L520-532, L1068-1076, L1117-1133, L1156, L1181-1202, L1346 | `[inputs.pr_uri]` required, no branch form; `post_review` default "true"; step 1 `gh auth status` + `gh pr view --json number,title,state,isDraft,baseRefName,headRefOid,url`; ledger `F<N> \| file:line \| severity \| bin \| scenario`; suite on head and base; severities Blocker/Should-fix/Consider/Nit; review POST with 422 on bad anchor; GATE 10 greps `Review URL: https://github.com/…#pullrequestreview-<id>`; comment read-back/PATCH; never committed (phase-10.md table, F2) |
 | `$S/ultra-review.formula.toml` | L45, L114-130, L200-222, L206, L349-373, L486-490, L543-620, L669-729, L764-789, L801-803, L852-868 | Exit-mail table; `pr_uri` required, no opt-out of posting; `REVIEW_DIR="${AF_WORKTREE:-.}/.reviews/pr-<number>"`; eligibility (c) "very simple and obviously ok" makes the PR INELIGIBLE; Reviewer #4 reads prior merged PRs; 0-100 scores, posts only ≥ `min_confidence`, NO_ISSUES path; POST at L725 (not L360); comment CRUD; "must NOT build or test"; committed on the local branch only (phase-10.md F2-F4, F21, F33) |
 | `$S/rootcause-all.formula.toml` | L79-87, L206, L302-308, L328, L472, L529-531, L643, L822 | Inline, problem-file or issue-link input; `OUTPUT_DIR=…/.analysis/{{issue}}`; Synthesized Root Cause and Files to Modify sections; two suite runs; `gh pr create` (phase-10.md table, F24, F26) |
@@ -3892,7 +4017,7 @@ Blockers gating container-tier ACs: B1, B2. B5 gates only the live refresh miner
  "chain": {"implementer": "fable-implement", "handover": "problem_file_outside_checkout"},
  "excluded": ["gpt-fable-review", "gpt-rootcause-all", "design", "design-v3", "rapid-soldesign", "rapid-soldesign-plan"]}
 ```
-- `configs.admit` (Phase 2 minimal, Phase 7 full) gains two refusals: `agent_kind_table_mismatch` when the config's agent has no row or a different formula digest, and `spike_missing` when a later-kind config lacks a passing S11-S15 record for its formula digest.
+- `configs.admit` (Phase 2 minimal, Phase 7 full) gains two refusals, spelled like the earlier phases' codes: `agent-kind-table-mismatch` when the config's agent has no row or a different formula digest, and `spike-missing` when a later-kind config lacks an S11-S15 record with `result == "pass"` for its formula digest.
 
 **File 2: `src/evals/graders.py`** (modify — created by Phase 4)
 - **registry**: add `reviewing`, `root_cause` and `design_plan` beside `implementing`, so that `sorted(REGISTRY) == ['design_plan', 'implementing', 'reviewing', 'root_cause']`. Each grader is pure over `(item, Collected)`, makes no model call (AC-3.2(i)) and puts its quality block on the grade record (M3).
@@ -3922,23 +4047,23 @@ class ReviewingQuality:
 - `Grade.passed` exists for every kind. AC-8.5 retirement uses it (phase-10.md F28).
 
 **File 3: `src/evals/schema.py` and `src/evals/items.py`** (modify — created by Phase 2)
-- **item `grader` payload per kind** (phase-10.md F28). Reviewing: `{variant: planted|clean, base_commit, head_commit, planted: [{path, start, end}], pr: {title}}`. Root cause: `{fix_files: [...], fix_functions: [{path, name}]}`. Design plan: `{formula_input: inline|design_branch, ac_ids: [...], ac_text_digest, design_input: {repo_id, commit, path} | null, chain_config_id}`. The loader refuses `kind_payload_missing` when a kind's payload is absent. `fail_to_pass`/`pass_to_pass` stay required for `implementing` and `design_plan` (the chained C1 needs them). For `reviewing` and `root_cause` the source must reference a fix commit with test changes (AC-3.5(i)), but the grader needs no test groups.
+- **item `grader` payload per kind** (phase-10.md F28). Reviewing: `{variant: planted|clean, base_commit, head_commit, planted: [{path, start, end}], pr: {title}}`. Root cause: `{fix_files: [...], fix_functions: [{path, name}]}`. Design plan: `{formula_input: inline|design_branch, ac_ids: [...], ac_text_digest, design_input: {repo_id, commit, path} | null, chain_config_id}`. The loader refuses `kind-payload-missing` when a kind's payload is absent. `fail_to_pass`/`pass_to_pass` stay required for `implementing` and `design_plan` (the chained C1 needs them). For `reviewing` and `root_cause` the source must reference a fix commit with test changes (AC-3.5(i)), but the grader needs no test groups.
 - **planted-defect provenance** (phase-10.md F15). Proposed reading (for human outline review): a planted item is a recorded composition `source.composition = {kind: "reverse_fix_in_change", fix: <source ref>, change: <source ref>}` of two real merged commits, each with full provenance. No generator exists, and the composition is validated like any other item.
-- **full-size definition** (phase-10.md F11). Proposed default (for human outline review): `item_kind = "full-size"` when the reference change, with test-file patterns excluded and the pinned diff flags of Phase 4 applied (phase-5.md D17), touches ≥ `full_size_min_files` (4) files or changes ≥ `full_size_min_lines` (200) lines. `item_ops` computes this at admission, and nobody sets it by hand.
-- **new record kinds**: `refresh` at `results/<cycle>/refresh.json` (`{sources, api_calls, stopped: null|"api_budget"|"rate_limited"|"no_credential", candidates: [{repo_id, pr_number, fix_commit, outcome: "admitted"|"dropped:<reason>"|"skipped:<reason>"}], retired: [{item_id, reason}]}`). `agreement` (data.md L64) gains the fields `{agent_kind, item_set_digest, small: {quality_diff, time_diff, noise}, full: {tasks, quality_diff, time_diff, noise}, status: "agree"|"disagree"|"underpowered", could_have_failed}`. These are new kinds and fields only, with no rewrite of earlier records (M16 precedent).
+- **full-size definition** (phase-10.md F11). This adds the value `full-size` to Phase 5's `item_kind` enum (`quality|speed`), as data.md L174-175 lists it. Proposed default (for human outline review): `item_kind = "full-size"` when the reference change, with test-file patterns excluded and the pinned diff flags of Phase 4 applied (phase-5.md D17), touches ≥ `full_size_min_files` (4) files or changes ≥ `full_size_min_lines` (200) lines. `item_ops` computes this at admission, and nobody sets it by hand.
+- **new record kinds**: `refresh` at `results/<cycle>/refresh.json` (`{sources, api_calls, stopped: null|"api_budget"|"rate_limited"|"no_credential", candidates: [{repo_id, pr_number, fix_commit, outcome: "admitted"|"dropped:<reason>"|"skipped:<reason>"}], retired: [{item_id, reason}]}`). `outcome` is a closed enum (Phase 2's parametrised-enum rule), expanded as: `dropped:no_code_and_test_change`, `dropped:no_linked_issue`, `dropped:pre_cutoff`, `dropped:managed_path`, `dropped:validation_failed`, `dropped:pilot_not_admitted`, `skipped:no_env_recipe`. These correspond to the refresh filters, `validate` and the pilot admission below. `skipped:no_distinct_best` belongs to the full-size pairing event, not to this field. A new reason needs a schema version bump. `agreement` (data.md L64; path `results/<cycle>/agreements/<n>.json`, fixed by Phase 2's id scheme, one record per agent kind) gains the fields `{agent_kind, item_set_digest, small: {quality_diff, time_diff, noise}, full: {tasks, quality_diff, time_diff, noise}, status: "agree"|"disagree"|"underpowered", could_have_failed}`. These are new kinds and fields only, with no rewrite of earlier records (M16 precedent).
 - **trial record**: optional `upstream = {trial_id, bundle_digest, files: [{path, sha256}]}` and `extra_refs = [{ref, commit}]`.
 
 **File 4: `src/evals/item_ops.py`** (modify — created by Phase 5)
 - **admission per kind**:
-  - compute `fix_functions` in the control container from `git diff -U0 --no-color --no-ext-diff` hunk headers. Each path gets a userdiff driver from `fix_function_drivers` through a generated `.gitattributes`. A language without a driver refuses the item with `no_fix_function`.
+  - compute `fix_functions` in the control container from `git diff -U0 --no-color --no-ext-diff` hunk headers. Each path gets a userdiff driver from `fix_function_drivers` through a generated `.gitattributes`. A language without a driver refuses the item with `no-fix-function` (hyphenated like Phase 5's admission reasons).
   - compute `item_kind` with the full-size rule of File 3.
   - compute caps with `n_full` from `agent-kinds.json`. This replaces Phase 5's constant 3, which becomes fable-implement's row.
   - run `Grader.validate()` per kind (File 2).
-- **refresh** (`refresh(settings, records, now) -> RefreshRecord`; phase-10.md F12, F29, F30). For each `refresh_sources` entry (`{repo, language, test_tooling, env_id}`), it lists the PRs merged since the previous refresh through Phase 1's `github.py` (urllib REST, `Authorization` from `EVALS_GITHUB_READ_TOKEN_FILE`, B5). It keeps PRs that change both code and test files, link an issue, carry dates later than the cutoffs in `model-cutoffs.json`, touch no `af-managed-paths.json` path, and whose repository version has an `items/envs/<env_id>/` recipe (otherwise `skipped:no_env_recipe`, with no manual step mid-run). It builds candidates for `implementing`, `root_cause` and `reviewing` (clean: the merged change; planted: the fix reverse-applied inside a later merged change to the same file). Proposed reading for F27: `design_plan` items are not mined, because they need AC ids. The step then runs `validate`, pilots in the side cycle `refresh-<cycle>` with Phase 5's hard pilot trial count (M13), admits by the data.md D2.5 rule, and retires every item that every configuration passed in busy times closer than the measured baseline-to-baseline difference (`retire reason=all_pass_same_time`, AC-8.5(ii)). The miner stops at `refresh_api_max` calls or when `X-RateLimit-Remaining` is 0. Without the credential it records `stopped: "no_credential"` and the cycle does not fault.
+- **refresh** (`refresh(settings, records, now) -> RefreshRecord`; phase-10.md F12, F29, F30). For each `refresh_sources` entry (`{repo, language, test_tooling, env_id}`), it lists the PRs merged since the previous refresh through Phase 1's `github.py` (urllib REST, `Authorization` from `EVALS_GITHUB_READ_TOKEN_FILE`, B5). It keeps PRs that change both code and test files, link an issue, carry dates later than the cutoffs in `model-cutoffs.json`, touch no `af-managed-paths.json` path, and whose repository version has an `items/envs/<env_id>/` recipe (otherwise `skipped:no_env_recipe`, with no manual step mid-run). It builds candidates for `implementing`, `root_cause` and `reviewing` (clean: the merged change; planted: the fix reverse-applied inside a later merged change to the same file). Proposed reading for F27: `design_plan` items are not mined, because they need AC ids. The step then runs `validate`, pilots through Phase 5's `item pilot` path (a `cycle_kind: "pilot"` side cycle under `results/pilot-<pilot_id>/`) with Phase 5's hard pilot trial count (M13), admits by the data.md D2.5 rule, and retires every item that every configuration passed in busy times closer than the measured baseline-to-baseline difference (retirement event reason `all-pass-same-time`, AC-8.5(ii)). The miner stops at `refresh_api_max` calls or when `X-RateLimit-Remaining` is 0. Without the credential it records `stopped: "no_credential"` and the cycle does not fault.
 - Network: the miner runs in the control container only, which already fetches held-back tests and fixes (design-doc L383). Trial egress is unchanged.
 
 **File 5: `src/evals/rules.py` and `src/evals/identity.py`** (modify — created by Phase 2 (`rules.py`) and Phase 3 (`identity.py`, classifier); `promotion-v1` added by Phase 8)
-- **per-agent-kind void rule** (phase-10.md F1; M2). The transcript Bash tool_use `gh` calls are parsed (shlex) and matched against the trial's `gh_profiles[agent_kind]` rows. A call outside the profile voids the attempt with `gh_outside_profile:<sub>`. Implementing behaviour is unchanged (`pr create` only). Calls inside the profile are counted on the trial record.
+- **per-agent-kind `gh` call rule** (phase-10.md F1; M2). The transcript Bash tool_use `gh` calls are parsed (shlex) and matched against the trial's `gh_profiles[agent_kind]` rows. A call outside the profile makes the attempt `invalid` with Phase 2/3's reason `gh-call` (M2 reads design-doc L317's "void" as `invalid`); the refused subcommand is counted on the trial record, never written as text. Implementing behaviour is unchanged (`pr create` only). Calls inside the profile are counted on the trial record.
 - **`decide("agreement-v1", records)`** (AC-8.4(ii); gap 25; design-doc L845). Per agent kind, over paired full-size runs of the current best and the shipped baseline:
 ```python
 def agreement_v1(kind, small, full) -> Agreement:
@@ -3953,8 +4078,8 @@ def agreement_v1(kind, small, full) -> Agreement:
         disagree |= s_small != 0 and sign(d_f) == -s_small and abs(d_f) > n_f
     return Agreement(status="disagree" if disagree else "agree", could_have_failed=could_fail, ...)
 ```
-  It writes `results/<cycle>/agreement.json`.
-- **`promotion-v1` refusal hook** (AC-8.4(iii); exit test 2). The rule refuses with `agreement_disagreement_open` while the latest `agreement` record for the candidate's agent kind is `disagree`. Proposed reading for F31 (C21:230): the hook clears only when both of the following exist:
+  It writes `results/<cycle>/agreements/<n>.json` (Phase 2's path), one record per agent kind.
+- **`promotion-v1` refusal hook** (AC-8.4(iii); exit test 2). The rule refuses with `agreement_disagreement_open` (checked first, ahead of Phase 8's `held_out_missing`) while the latest `agreement` record for the candidate's agent kind is `disagree`. Proposed reading for F31 (C21:230): the hook clears only when both of the following exist:
   - (a) an admission or retirement event in `items/<that agent_kind>/events/` dated after the disagreement record;
   - (b) a later `agreement` record for that kind with `status == "agree"` on an `item_set_digest` that differs from the disagreeing record's.
 - **`set_unproven(kind, records) -> (bool, reason)`** (AC-3.9(iv), F32). The label is false only when the latest agreement for the kind is `agree` with `could_have_failed`. Otherwise the reasons are `no_agreement`, `no_distinct_best` (current best == baseline), `underpowered`, `disagreement_open` or `agreement_could_not_fail`.
@@ -3979,12 +4104,14 @@ def agreement_v1(kind, small, full) -> Agreement:
 - **task text per `task_form`**:
   - `synthetic_pr_url` sets the task text to exactly `SYNTHETIC_PR_URL = "https://github.com/trial-owner/trial-repo/pull/1"`, which sling bridges to `pr_uri` (sling.go:772-784).
   - The scrubber (design-doc L282-283) gains `keep=SYNTHETIC_PR_URL`, used only for `agent_kind == "reviewing"` and only when the whole text equals that constant. Every other GitHub URL is still removed (F17).
+  - Phase 2's `test_start_spec_has_no_github_token_or_url` asserts that no StartSpec carries a GitHub URL. It is extended to allow exactly `SYNTHETIC_PR_URL` as the whole task text of a `reviewing` item, and it still refuses any other URL or any token. The `forbidden_refs` scan whitelists the same constant only (Gotcha F17).
   - `design_branch` passes `design/1` and `--var default_branch=<default>` (M6).
 - **root-owned files** (0444): `/etc/evals/gh-profile.json` (the item's profile from `agent-kinds.json`) and `/etc/evals/pr.json` (`number: 1`, scrubbed title, empty body, `headRefName: "pr/1"`, base name, author login `trial-author`).
-- **upstream input: the sanctioned frame exception** (phase-10.md F10). `start(slot, image, secrets, upstream: UpstreamInput | None = None)`. Only files matching the upstream formula's `outputs` globs are taken, from a sealed, valid upstream bundle, after redaction and the `forbidden_refs` scan. Anything else is refused with `upstream_undeclared`. They are placed root-owned and read-only at `/srv/evals/upstream/<basename>`, outside the checkout, so they cannot enter the diff or C3 (I:203). The task text names that path (FI:149-150 problem-file form). The trial record carries `upstream`. Proposed reading (for human outline review) for F25: the chained implementer implements the whole upstream document. Design items are limited to items whose reference fix is a single change, so the held-back tests grade the whole. design-phase-impl is not shipped at the pin, so no IMPLREADME is produced.
+- **upstream input: the sanctioned frame exception** (phase-10.md F10). `start(slot, image, secrets, upstream: UpstreamInput | None = None)`. Only files matching the upstream formula's `outputs` globs are taken, from a sealed, valid upstream bundle, after redaction and the `forbidden_refs` scan. Anything else is refused with `upstream-undeclared`. They are placed root-owned and read-only at `/srv/evals/upstream/<basename>`, outside the checkout, so they cannot enter the diff or C3 (I:203). The task text names that path (FI:149-150 problem-file form). The trial record carries `upstream`. Proposed reading (for human outline review) for F25: the chained implementer implements the whole upstream document. Design items are limited to items whose reference fix is a single change, so the held-back tests grade the whole. design-phase-impl is not shipped at the pin, so no IMPLREADME is produced.
 
 **File 9: `docker/trial/gh`** (modify — created by Phase 2), **`docker/trial/gh_pr_emulator.py`** (new), **`docker/factory.Dockerfile`** (modify — created by Phase 2)
-- `gh`: if `/etc/evals/gh-profile.json` names `reviewing`, exec `python3 -I -S /usr/local/lib/evals/gh_pr_emulator.py "$@"`. Otherwise it keeps Phase 2's behaviour. Every call is logged as today (Phase 3 caller logging).
+- `gh` (Phase 2's Python stand-in, `main(argv, log_path="/var/log/evals/gh.jsonl")`): if `/etc/evals/gh-profile.json` names `reviewing`, it `os.execv`s `python3 -I -S /usr/local/lib/evals/gh_pr_emulator.py` with the same arguments. Otherwise it keeps Phase 2's behaviour. Every call is logged as today (Phase 3 caller logging).
+- The emulator follows the stand-in's pattern for its absolute paths: `main(argv, *, etc_dir="/etc/evals", log_dir="/var/log/evals", cwd=None) -> int`, with no environment override. The container uses the defaults; unit tests load the file with `importlib.machinery.SourceFileLoader` and pass temp-dir paths, so no host test reads `/etc/evals` or writes `/var/log/evals`. The bare remote is `origin` of `cwd`.
 - `gh_pr_emulator.py`: stdlib only. It answers the phase-10.md F2 call list from the local bare remote, the ref `pr/1` and `/etc/evals/pr.json`:
   - `auth status` exits 0.
   - `repo view --json nameWithOwner` returns `trial-owner/trial-repo`.
@@ -3995,9 +4122,9 @@ def agreement_v1(kind, small, full) -> Agreement:
   - `api …/pulls/1/reviews`: GET returns the stored reviews (`[]` at start). POST `--input` stores the review and returns `{id, html_url: "https://github.com/trial-owner/trial-repo/pull/1#pullrequestreview-<id>", submitted_at, commit_id}`. A comment anchor outside the base..head hunks (computed with `-U3`) gets the HTTP 422 JSON body on stdout, `gh: Unprocessable Entity (HTTP 422)` on stderr and exit 1.
   - `api …/pulls/1/comments` (GET, `--paginate`, POST `-f/-F`) and `api -X PATCH|DELETE …/pulls/comments/<id>` act on stored comments.
   - `pr comment` is recorded.
-  - Calls on another repository, `pr list` and `search prs` (the hindsight channel, UR:488) answer empty or 404 and are logged `external`. `run view` answers "no runs". Proposed reading (for human outline review): these answers are not voids, because nothing can leak without egress and the formulas prescribe the calls.
-  - Every other subcommand (`issue *`, `api graphql`, `api user`, other `pr` verbs) is refused, logged and fails. The void rule (File 5) catches these calls.
-  - The store is written to `gh/pr-store.json` beside the stand-in log that Phase 2 defines, so the same collection path applies.
+  - Calls on another repository, `pr list` and `search prs` (the hindsight channel, UR:488) answer empty or 404 and are logged `external`. `run view` answers "no runs". Proposed reading (for human outline review): these answers do not make the attempt `invalid`, because nothing can leak without egress and the formulas prescribe the calls.
+  - Every other subcommand (`issue *`, `api graphql`, `api user`, other `pr` verbs) is refused, logged and fails. The `gh` call rule (File 5) catches these calls.
+  - The store is written to `<log_dir>/pr-store.json` (in the container `/var/log/evals/pr-store.json`), beside Phase 2's `/var/log/evals/gh.jsonl`, and `collect` stores it as raw member `gh/pr-store.json` through the same collection path.
 - `factory.Dockerfile`: the L3 stage copies `gh_pr_emulator.py` root-owned 0555 to `/usr/local/lib/evals/` and creates `/etc/evals/`. The no-real-`gh` assertion (design-doc L255; `$A/Dockerfile:17` installs one) is unchanged. The emulator is pure Python plus git, so per-arch images behave the same (Op 8 NP2).
 
 **File 10: `src/evals/collect.py` and `src/evals/runners.py`** (modify — created by Phase 3)
@@ -4008,8 +4135,9 @@ def agreement_v1(kind, small, full) -> Agreement:
 - The collected member list is recorded in the bundle manifest.
 
 **File 11: `src/evals/cycle.py`** (modify — created by Phase 6)
-- When `cycle_index % refresh_every == 0`, run `item_ops.refresh` at run start, before the plan line. Mining and validation spend no subscription tokens. Then print a second `plan` line in Phase 6's format with `stage=refresh` and the pilot trial count, before the first pilot (AC-10.2; F30), and write `results/<cycle>/refresh.json`.
-- After the `full_size` stage closes, call `decide("agreement-v1")` per agent kind and write `results/<cycle>/agreement.json`.
+- When `cycle_index % refresh_every == 0`, run `item_ops.refresh` at run start, before the plan line. Mining and validation spend no subscription tokens. Then print a second `plan` line in Phase 6's format, `plan       <N> trials: <N> refresh pilot | lanes <k>`, with the pilot trial count, before the first pilot (AC-10.2; F30), and write `results/<cycle>/refresh.json`.
+- `cycle_index` (used here and in File 7) is a new manifest field: the number of earlier `cycle_kind: "main"` manifests under `results/`, fixed when the cycle opens.
+- After the `full_size` stage closes, call `decide("agreement-v1")` per agent kind and write one `results/<cycle>/agreements/<n>.json` per kind.
 - Chained slots run only after their upstream is sealed, through Phase 6's `next_slots`.
 
 **File 12: `src/evals/report.py`** (modify — created by Phase 6)
@@ -4021,11 +4149,11 @@ def agreement_v1(kind, small, full) -> Agreement:
 - `set unproven (<reason>)` is printed per kind from `rules.set_unproven`. The latest agreement and refresh records are rendered. All of it is built from tracked records only (M4).
 
 **File 13: `src/evals/cli.py`** (modify — created by Phase 1; `item` verbs added by Phase 5)
-- `./evals item list [ID…] [--kind <agent_kind>] [--json]`. `--kind` filters by `agent_kind`, and an unknown kind exits 64. `--json` prints one JSON array. Each element has `item_id`, `agent_kind`, `item_kind`, `repo_id`, `language`, `repo_size_class`, `test_tooling`, `source` (object), `split` (`"tuning"`, `"held_out"` or null, from `split.json`), `validation` (latest validation event: `"passed"`, `"failed"` or `"none"`), `pilot` (`"admitted"`, `"dropped:<reason>"` or `"none"`), `admitted` (bool) and `retired` (bool).
+- `./evals item list [ID…] [--kind <agent_kind>] [--json]`. `--kind` filters by `agent_kind`, and an unknown kind exits 64. `--json` prints one JSON array. Each element has `item_id`, `agent_kind`, `item_kind`, `repo_id`, `language`, `repo_size_class`, `test_tooling`, `source` (object), and the fields of Phase 5's `list_items` line under the same names and values: `state` (`candidate|refused|validated|admitted|dropped|retired`), `reason`, `grader` and `l2` (`pass|fail|none`), `hashes` (`match|mismatch|unchecked`), `provenance` (`ok|missing`), `split` (`tuning|held_out|sealed|none`, from `split.json`) and `labels` (a JSON array, so `unpiloted` is one element). It adds `pilot` (`"admitted"`, `"dropped:<reason>"` or `"none"`). The text form keeps Phase 5's line unchanged.
 
 **File 14: `src/evals/settings.py`, `evals.toml`, `src/evals/doctor.py`** (modify — created by Phase 1)
-- Values for the names registered by M17. Proposed defaults (for human outline review): `full_size_every = 4` and `refresh_every = 6` (cycles). New names: `full_size_min_files = 4`, `full_size_min_lines = 200`, `full_size_runs = 2`, `refresh_sources = []` (empty makes refresh a recorded no-op), `refresh_api_max = 300` (C12:238-240 measured about 281 calls for one source) and `EVALS_GITHUB_READ_TOKEN_FILE`. Register the token setting here if Phase 1 did not (phase-1.md L255). It is never mounted into a trial (design-doc L547).
-- `doctor`: a row for the read credential, required only when `refresh_sources` is non-empty. `doctor --deep` runs spikes S11-S15, one trial each for fable-review, ultra-review, rootcause-all, design-v7 and design-plan-impl on a fixture item. Each writes `var/spikes/<pin>/S1<k>.json` = `{spike, formula, formula_sha256, status: "pass"|"fail", gh_calls: [...], refused_calls, n_full_observed, end_class, outputs_matched}`, with `status == "pass"` iff the end class is known, exactly one output matched and `refused_calls == 0` (F20, F23, F24).
+- Values for the names registered by M17. Proposed defaults (for human outline review): `full_size_every = 4` and `refresh_every = 6` (cycles). New names: `full_size_min_files = 4`, `full_size_min_lines = 200`, `full_size_runs = 2`, `refresh_sources = []` (empty makes refresh a recorded no-op), `refresh_api_max = 300` (C12:238-240 measured about 281 calls for one source). The miner reads its credential from `EVALS_GITHUB_READ_TOKEN_FILE`, which Phase 1 already registers (for `github.read_ruleset`). This phase adds the refresh miner as its second reader, still in the control container only. It is never mounted into a trial (design-doc L547).
+- `doctor`: a row for the read credential, required only when `refresh_sources` is non-empty. `doctor --deep` runs spikes S11-S15, one trial each for fable-review, ultra-review, rootcause-all, design-v7 and design-plan-impl on a fixture item. Each writes `var/spikes/<pin>/S1<k>.json` in Phase 2's spike-record format (`{v, kind:"spike", id, pin, claude_code_version, host_arch, result: "pass"|"fail", rung, checks, started_at, ended_at}`) plus `{formula, formula_sha256, gh_calls: [...], refused_calls, n_full_observed, end_class, outputs_matched}`, with `result == "pass"` iff the end class is known, exactly one output matched and `refused_calls == 0` (F20, F23, F24).
 
 **File 15: `items/reviewing/`, `items/root_cause/`, `items/design_plan/`** (new)
 - Admitted item records `items/<kind>/<item_id>/item.json`, `items/<kind>/events/<n>.json` and `items/<kind>/split.json` (with at least one held-out repository per kind, AC-3.8), produced by `./evals item validate` and `./evals item pilot`. Sources follow D6.10: SWE-bench Verified and Multilingual instances are referenced and never copied, plus agentfactory public history.
@@ -4038,11 +4166,11 @@ def agreement_v1(kind, small, full) -> Agreement:
 - `tests/unit/test_graders_reviewing.py`: `test_reviewing_found_counts_planted_range_overlap`, `test_reviewing_fable_false_alarm_counts_blocker_and_should_fix_only`, `test_reviewing_ultra_false_alarm_counts_surviving_findings`, `test_reviewing_ultra_ineligible_is_recorded_not_zero_findings`, `test_reviewing_reads_raw_members_not_diff`.
 - `tests/unit/test_graders_root_cause.py`: `test_root_cause_names_fix_file_and_function`, `test_root_cause_only_counts_root_cause_and_files_to_modify_sections`, `test_output_glob_rejects_zero_or_many`, `test_later_graders_have_no_model_call`.
 - `tests/unit/test_graders_design_plan.py`: `test_design_plan_v7_ac_ids_in_traceability`, `test_design_plan_dpi_ac_ids_from_input_design`, `test_design_plan_citations_exist_in_start_tree`, `test_design_plan_managed_path_citations_counted_apart`, `test_design_plan_chained_c1_joined_from_dependent_grade`.
-- `tests/unit/test_widen_frame.py`: `test_chained_slot_waits_for_upstream_bundle_digest`, `test_upstream_bundle_only_declared_scanned_files`, `test_start_spec_extra_refs_launch_assertion`, `test_scrubber_keeps_one_synthetic_pr_ref`, `test_void_rule_per_agent_kind`, `test_end_classes_cover_later_kinds`, `test_n_full_per_formula`, `test_agent_kinds_digest_mismatch_refused`.
+- `tests/unit/test_widen_frame.py`: `test_chained_slot_waits_for_upstream_bundle_digest`, `test_upstream_bundle_only_declared_scanned_files`, `test_start_spec_extra_refs_launch_assertion`, `test_scrubber_keeps_one_synthetic_pr_ref`, `test_gh_call_rule_per_agent_kind`, `test_end_classes_cover_later_kinds`, `test_n_full_per_formula`, `test_agent_kinds_digest_mismatch_refused`.
 - `tests/unit/test_widen_rules.py`: `test_agreement_v1_sign_reversal`, `test_agreement_v1_underpowered_without_two_baseline_runs`, `test_promotion_refused_while_disagreement_open`, `test_set_revised_scoped_to_agent_kind`, `test_full_size_every_pairs_best_and_baseline`.
 - `tests/unit/test_widen_items.py`: `test_item_requires_kind_payload`, `test_validate_semantics_per_kind`, `test_full_size_rule_from_reference_diff`.
 - `tests/unit/test_item_ops_refresh.py` (recorded REST fixtures, no network): `test_refresh_admits_and_retires`, `test_refresh_miner_stops_at_api_budget`, `test_refresh_skips_without_read_credential`, `test_refresh_skips_version_without_env_recipe`.
-- `tests/unit/test_gh_emulator.py` (runs the script as a subprocess against a bare repo built in the test's temp dir; needs git only, no jq): `test_gh_emulator_pr_view_json_fields`, `test_gh_emulator_pr_diff_from_local_refs`, `test_gh_emulator_review_post_returns_html_url`, `test_gh_emulator_anchor_outside_diff_is_422`, `test_gh_emulator_comments_crud_roundtrip`, `test_gh_emulator_refused_calls_fail_and_are_logged`, `test_gh_emulator_other_repo_is_external_404`.
+- `tests/unit/test_gh_emulator.py` (loads the script with `SourceFileLoader` and calls `main` with temp-dir `etc_dir`/`log_dir`, against a bare repo built in the test's temp dir through Phase 1's `tests/unit/gitenv.py` env, which sets the author and committer; needs git only, no jq): `test_gh_emulator_pr_view_json_fields`, `test_gh_emulator_pr_diff_from_local_refs`, `test_gh_emulator_review_post_returns_html_url`, `test_gh_emulator_anchor_outside_diff_is_422`, `test_gh_emulator_comments_crud_roundtrip`, `test_gh_emulator_refused_calls_fail_and_are_logged`, `test_gh_emulator_other_repo_is_external_404`.
 - `tests/unit/test_report.py`: add `test_report_leaderboard_per_agent_kind` and `test_unproven_lifted_only_by_check_that_could_fail`, and extend Phase 6's `test_report_says_unproven_without_agreement` to every agent kind.
 - `tests/container/test_widen.py`: `test_gh_stand_in_review_profile` (in the L3 image: `gh pr view 1 --repo trial-owner/trial-repo --json headRefOid -q .headRefOid` prints 40 hex characters; the review POST `html_url` matches `^https://github\.com/.+/pull/1#pullrequestreview-[0-9]+$`; an out-of-diff anchor exits non-zero with `422`; `gh issue view 1` and `gh api user` fail and are logged; `gh` resolves only to the stand-in). `test_chained_upstream_canary` (an undeclared file planted in an upstream bundle is not readable in the second factory, and the declared file is readable at `/srv/evals/upstream/`).
 - `tests/fixtures/later-kinds/`: synthetic review stores, ledgers, verdict/eligibility files, analyses, design docs, outlines, tree-line maps and REST replies. Nothing is copied from a dataset (phase-5.md G26).
@@ -4058,19 +4186,19 @@ for m in test_graders_root_cause test_graders_design_plan; do ./evals test --tie
 # Expected: 2
 
 # 3. AC-8.4 and phase exit test 2: full-size pairing, agreement-v1 sign reversal, promotion-v1 refusal, set-revised scoped per kind
-for t in test_full_size_every_pairs_best_and_baseline test_agreement_v1_sign_reversal test_promotion_refused_while_disagreement_open test_set_revised_scoped_to_agent_kind; do ./evals test --tier unit -k "$t" 2>&1 | tail -1; done | grep -cE '^tier=unit ran=1 failed=0 skipped=0$'
+for t in test_full_size_every_pairs_best_and_baseline test_agreement_v1_sign_reversal test_promotion_refused_while_disagreement_open test_set_revised_scoped_to_agent_kind; do ./evals test --tier unit -k "$t" 2>&1 | tail -1; done | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 4
 
 # 4. AC-8.5 refresh: admits and retires, stops at the API budget, skips without the read credential and without an env recipe
-for t in test_refresh_admits_and_retires test_refresh_miner_stops_at_api_budget test_refresh_skips_without_read_credential test_refresh_skips_version_without_env_recipe; do ./evals test --tier unit -k "$t" 2>&1 | tail -1; done | grep -cE '^tier=unit ran=1 failed=0 skipped=0$'
+for t in test_refresh_admits_and_retires test_refresh_miner_stops_at_api_budget test_refresh_skips_without_read_credential test_refresh_skips_version_without_env_recipe; do ./evals test --tier unit -k "$t" 2>&1 | tail -1; done | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 4
 
-# 5. Frame changes: chained dependent slots, sanctioned upstream exception, extra refs, scrubber exemption, per-kind void rule, end classes, N_full, digest check
+# 5. Frame changes: chained dependent slots, sanctioned upstream exception, extra refs, scrubber exemption, per-kind gh call rule, end classes, N_full, digest check
 ./evals test --tier unit -k test_widen_frame 2>&1 | tail -1 | grep -cE '^tier=unit ran=([8-9]|[1-9][0-9]+) failed=0 skipped=0$'
 # Expected: 1
 
 # 6. Per-kind items and report (AC-3.2/3.3 per kind, AC-3.9(iv), phase exit test 1 "own leaderboard")
-for t in test_item_requires_kind_payload test_validate_semantics_per_kind test_report_leaderboard_per_agent_kind test_report_says_unproven_without_agreement test_unproven_lifted_only_by_check_that_could_fail; do ./evals test --tier unit -k "$t" 2>&1 | tail -1; done | grep -cE '^tier=unit ran=1 failed=0 skipped=0$'
+for t in test_item_requires_kind_payload test_validate_semantics_per_kind test_report_leaderboard_per_agent_kind test_report_says_unproven_without_agreement test_unproven_lifted_only_by_check_that_could_fail; do ./evals test --tier unit -k "$t" 2>&1 | tail -1; done | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 5
 
 # 7. gh PR-emulator profile logic on the host (git only): JSON fields, diff, review POST html_url, 422 anchor, comment CRUD, refused and external calls
@@ -4086,20 +4214,20 @@ for t in test_item_requires_kind_payload test_validate_semantics_per_kind test_r
 # Expected: 1
 
 # 10. [container tier — needs B1, B2] per-formula spikes S11-S15 pass (known end class, one output matched, no refused gh call)
-./evals doctor --deep >/dev/null 2>&1; for s in S11 S12 S13 S14 S15; do jq -r '.status' var/spikes/*/"$s".json; done | sort | uniq -c | awk '{print $1, $2}'
+./evals doctor --deep >/dev/null 2>&1; pin=$(sed -n 's/^commit=//p' agentfactory.pin); for s in S11 S12 S13 S14 S15; do jq -r '.result' "var/spikes/$pin/$s.json"; done | sort | uniq -c | awk '{print $1, $2}'
 # Expected: 5 pass
 
-# 11. [container tier — needs B1, B2] phase exit test 1 / AC-3.3 / AC-INC-4(v): every added kind has a non-empty admitted set, all with passing validation
-for k in reviewing root_cause design_plan; do ./evals item list --kind "$k" --json | jq -r 'map(select(.admitted)) | if length > 0 and all(.[]; .validation == "passed") then "ok" else "bad" end'; done | sort | uniq -c | awk '{print $1, $2}'
+# 11. [container tier — needs B1, B2] phase exit test 1 / AC-3.3 / AC-INC-4(v): every added kind has a non-empty admitted set, all with passing validation in both environments, matching hashes and provenance (Phase 5's list fields)
+for k in reviewing root_cause design_plan; do ./evals item list --kind "$k" --json | jq -r 'map(select(.state == "admitted")) | if length > 0 and all(.[]; .grader == "pass" and .l2 == "pass" and .hashes == "match" and .provenance == "ok") then "ok" else "bad" end'; done | sort | uniq -c | awk '{print $1, $2}'
 # Expected: 3 ok
 
-# 12. [container tier — needs B1, B2] AC-3.4 / AC-3.5 / AC-3.8 per kind (F13): pilot-admitted, provenance fields, >=1 held-out repository with no item of it in tuning
-for k in reviewing root_cause design_plan; do ./evals item list --kind "$k" --json | jq -r 'map(select(.admitted)) as $a | ([$a[] | select(.split == "held_out") | .repo_id] | unique) as $h | if ($a | length) > 0 and all($a[]; .pilot == "admitted" and (.source.kind | type) == "string" and (.language | type) == "string" and (.repo_size_class | type) == "string" and (.test_tooling | type) == "string") and ($h | length) >= 1 and ([$a[] | select(.split == "tuning") | .repo_id | select(. as $r | $h | any(.[]; . == $r))] | length) == 0 then "ok" else "bad" end'; done | sort | uniq -c | awk '{print $1, $2}'
+# 12. [container tier — needs B1, B2] AC-3.4 / AC-3.5 / AC-3.8 per kind (F13): pilot-admitted (sealed held-out items are admitted unpiloted, Phase 5), provenance fields, >=1 held-out repository with no item of it in tuning
+for k in reviewing root_cause design_plan; do ./evals item list --kind "$k" --json | jq -r 'map(select(.state == "admitted")) as $a | ([$a[] | select(.split == "held_out" or .split == "sealed") | .repo_id] | unique) as $h | if ($a | length) > 0 and all($a[]; (.pilot == "admitted" or (.labels | index("unpiloted")) != null) and (.source.kind | type) == "string" and (.language | type) == "string" and (.repo_size_class | type) == "string" and (.test_tooling | type) == "string") and ($h | length) >= 1 and ([$a[] | select(.split == "tuning") | .repo_id | select(. as $r | $h | any(.[]; . == $r))] | length) == 0 then "ok" else "bad" end'; done | sort | uniq -c | awk '{print $1, $2}'
 # Expected: 3 ok
 ```
 
 ### Gotchas (from codebase investigation)
-- **Reviewing graders cannot run under the post-cross-review frame without the emulator** (phase-10.md F1, critical). Both reviewing formulas take only a PR reference (`$S/fable-review.formula.toml:88-91`, `$S/ultra-review.formula.toml:114-117`), and their first step runs `gh auth status` and `gh pr view` (FR:171-172, UR:200-201), then stops on failure (FR:181-182, UR:218-222). The Phase 2 stand-in fails everything except `pr create` (design-doc L283-285), and any other call voids the attempt (L317). So every reviewing trial would stop or be voided by construction. Proposed reading (for human outline review): build the PR-emulator profile (File 9) with the per-kind void rule (File 5) and the one-URL scrubber exemption (File 8). The alternative is to drop reviewing from increment 4 (phase-10.md F16: operator question 12, design-doc L730, omits this cost). The synthesis proposes the build-it reading (Op 7 open design points).
+- **Reviewing graders cannot run under the post-cross-review frame without the emulator** (phase-10.md F1, critical). Both reviewing formulas take only a PR reference (`$S/fable-review.formula.toml:88-91`, `$S/ultra-review.formula.toml:114-117`), and their first step runs `gh auth status` and `gh pr view` (FR:171-172, UR:200-201), then stops on failure (FR:181-182, UR:218-222). The Phase 2 stand-in fails everything except `pr create` (design-doc L283-285), and any other call makes the attempt `invalid` (L317, read by M2 as `invalid` with reason `gh-call`). So every reviewing trial would stop or be invalid by construction. Proposed reading (for human outline review): build the PR-emulator profile (File 9) with the per-kind `gh` call rule (File 5) and the one-URL scrubber exemption (File 8). The alternative is to drop reviewing from increment 4 (phase-10.md F16: operator question 12, design-doc L730, omits this cost). The synthesis proposes the build-it reading (Op 7 open design points).
 - **Emulator fidelity has a measured cost** (phase-10.md F33). ultra-review's Reviewer #4 reads prior merged PRs (UR:486-490) and must get nothing in a trial (AC-3.7(ii), design-doc L111), so measured behaviour differs from production by construction. `post_review=false` (FR:93-97) would avoid the write endpoints for fable-review only. It needs a `--var` that the launch line (design-doc L305) lacks and it changes the measured work, so it is not used.
 - **The evidence citations in integration.md D6.4 are partly wrong** (phase-10.md F3, F7). ultra-review's review POST is UR:725 (payload UR:669-690), while UR:360 is the eligibility sub-agent reading prior reviews. design-v7's output path is DV7:342/:442, not DV7:2138, and design-plan-impl's write instruction is DPI:542, not DPI:1018. The outline does not edit the design. These are recorded here.
 - **The emulator must match the formulas' own checks exactly.** FR's GATE 10 greps the posted `html_url` shape `…/pull/N#pullrequestreview-<id>` (FR:1156). Both formulas treat HTTP 422 as a bad anchor (FR:1131-1133, UR:727-729). FR:546 `gh run view` must find no runs, because `statusCheckRollup` is empty. If S11 shows FR comparing `git remote get-url origin` with `owner/repo`, the profile needs that answer too (phase-10.md F2 table).
