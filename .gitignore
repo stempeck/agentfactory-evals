@@ -35,3 +35,6 @@ go.work.sum
 
 # Private production data: local only, must never reach the public remote
 pro-data/
+
+# Local working instructions: kept out of the public remote
+IMPLREADME.md
