@@ -52,6 +52,18 @@ wall        pure rules    (+ S3/S4)  (+ S7)      (+ S8)       cycle view  dashbo
                                                               (Phase 9 also reads Phase 7's agreement inputs)
 ```
 
+The chart draws the transitive reduction. These are the direct edges, exactly as each phase's own Prerequisites name them; they govern where the chart and this list differ:
+- 1→2
+- 2→3
+- 3→4
+- 3→5, 4→5
+- 2→6, 3→6, 4→6, 5→6
+- 6→7
+- 6→8, 7→8
+- 7→9, 8→9
+
+The critical path is the full chain 1→2→3→4→5→6→7→8→9. Every edge on it is a direct edge above, so no phase can start before its predecessor merges.
+
 There is no parallel track. Design phases 2 and 3 were the only parallel pair (design-doc.md L938: "runs in parallel with phase 2"), and they are merged into Phase 2. Inside Phase 2 the pure part has no runtime dependency, so it can be built and unit-tested before the spikes: `schema`, `store`, the journal, `plan`, `rules` and the minimal `configs.admit`.
 
 Every later phase depends on the one before it through real file dependencies:
@@ -110,6 +122,9 @@ listed. One `- ` line per blocker with why no agent can automate it, or the sing
 - B6: a delivery identity, meaning a second GitHub account or organisation that owns a fork of `stempeck/agentfactory`, with its token in `EVALS_DELIVERY_TOKEN_FILE`.
   - Why no agent can do it: today the repository has no forks, and the only identity is its owner, which cannot fork its own repository (phase-9 D1). Creating an account is a person's act.
   - Gates: Phase 8's live `deliver` only. `--dry-deliver` works without it.
+- B7: the operator's private seed data, meaning `EVALS_PRO_DATA` set to the local pro-data directory that holds the private busy-time table (design-doc L120, C-SEED-6).
+  - Why no agent can do it: the table is private material held only on the operator's machine and never tracked (C-SEED-4). An agent must not create, copy or fabricate it.
+  - Gates: seed-tier criteria only (Phase 3 criterion 13). Without it the seed tier prints its skipped count, and every other criterion is unaffected.
 
 ## Deployment Coverage
 
@@ -850,10 +865,12 @@ SCRUB = [r"(?:https?://)?(?:www\.)?github\.com/\S*", r"\S*/(?:pull|issues)/\S*",
   5. Run `launch_line` through `runtime.exec`, then `assert_session_env`.
   - S2 and S5 call `start` then `launch`. Phase 3's runner starts its root-owned monitor between the two calls, so `start` and `launch` stay separate functions.
 - `posture_digest(container) -> str` is the digest of what is read back from inside: `startup.json`, `factory.json`, `dispatch.json`, `.telemetry-gate`, `.improvement-hook`, `.tokenomics`, `.fidelity-gate`, `.quality-gate` (phase-2.md G23), both managed-settings files, the stand-in digest, the proxy host-list digest, `sudo` state, `~/.bash_profile` guard lines, `~/.claude.json` if pre-seeded, and the watchdog launch line. Proposed reading (for human outline review) of the posture list (phase-2.md #14 on data.md L25-26).
+- **Frame-lift invariant** (design-doc L158-207, elevation verdict "Frame-lift required"): nothing a trial can write is readable by another trial, earlier, later or concurrent. It is met by construction, never by cleaning. Every trial attempt gets a new factory from an immutable image and its own local bare remote. No code path reuses, resets or scrubs a factory between trials. The one exception is rung C's restore-from-snapshot, which is recorded on the trial. Phase 3's `test_isolation_canaries` (six channels) enforces the invariant, and Phase 3's `test_comparable_voids_across_construction_rungs` enforces "never compared across rungs".
 - Fallback ladder: `RUNGS = ("A", "B", "C")` and `select_rung(s1: dict, s2: dict) -> str | None`.
   - Rung B: create from L1 with no token, on the build network; run File 3's `l3` steps 1-8 through `runtime.exec`; disconnect it from the build network and attach the internal one; pass the token on the exec that starts dev's tmux server (`env_from_parent`, phase-2.md G4). S2 is then re-run on rung B.
   - Rung C: one container per lane, with dev's home and the factory root restored from a `cp_out` snapshot (`var/cache/snapshots/<l3 key>.tar`) through `cp_in` before each trial, recorded as `construction=C`.
   - `None` means no cycle runs (design-doc L197).
+  - Trials built on different rungs are never compared (design-doc L197). `StartSpec.construction` is copied onto the trial record (Phase 3 File 12, `conditions.construction`), and Phase 3's hold-constant list makes `comparable` void any comparison that mixes rungs.
 
 **File 9: `src/evals/doctor.py`** (modify — created by Phase 1)
 - **`--deep`**: `run_spikes()` writes `var/spikes/<commit>/{S1,S2,S5,managed-keys}.json`. These are schema kind `spike`: `{v, kind, id, pin, claude_code_version, host_arch, result: pass|fail, rung, checks: [{name, ok}], started_at, ended_at}`.
@@ -1084,6 +1101,13 @@ ok = all(r["kind"] == "spike" and r["pin"] == pin for r in rec.values()) and rec
 print("ok" if ok else "not-ok"); sys.exit(0 if ok else 1)
 EOF
 # Expected: ok
+```
+```bash
+# 13. The rules unit module passes, including the design's AC-3.4 test that the noise pair never removes the items it measures (design-doc L108; File 18 test list)
+./evals test --tier unit -k test_rules 2>&1 | tail -1 | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
+# Expected: 1
+./evals test --tier unit -k test_noise_pair_never_removes_items_it_measures 2>&1 | tail -1 | grep -cE '^tier=unit ran=1 failed=0 skipped=0$'
+# Expected: 1
 ```
 
 ### Gotchas (from codebase investigation)
@@ -1328,7 +1352,7 @@ def agent_tool_calls(tree) -> ToolCalls                                   # web 
  "dispositions": {"af_commit_constant": {"field": "observed.af_commit"}, "arm_size": {"owner": "plan"}, "...": {}},
  "project_fields": ["observed.claude_code_version", "observed.model", "observed.subagent_models", "observed.effort_levels",
    "grade.harness_version", "grade.dataset_revision", "grade.image_digest", "conditions.host.host_arch",
-   "conditions.host.emulated", "conditions.lanes", "volume.price_table_id"]}
+   "conditions.host.emulated", "conditions.lanes", "conditions.construction", "volume.price_table_id"]}
 ```
 - Every af check has exactly one disposition: a field `comparable` compares, or an owner (`plan`, `rules`) that enforces it elsewhere.
 - Every `project_fields` path names a field some record carries. `grade.*` resolves to the `grader` block of the grade Phase 4 selects (Phase 4 File 1 grade record: `harness_version`, `dataset_revision`, `image_digest`). The item image digest of gap 13 L326-327 is therefore `grade.image_digest`. The `conditions.*` paths are File 12's.
@@ -1462,7 +1486,7 @@ def seal(staged_dir, out_path) -> BundleManifest
   - `observed`: `agent, af_version, af_commit, checkout_commit, tokenomics_state, input_digest, formula_digest_start, formula_digest_end, base_commit, claude_code_version, model, subagent_models, effort_levels, request_speeds, sessions, handoffs, respawns, compactions, started_at, ended_at, steps_closed`.
   - `speed`: `wall_ms, busy_ms, over_cap_ms, over_cap_censored`.
   - `volume`: `output_tokens, thinking_tokens, thinking_unmeasured, subagent_tokens, requests, list_price, price_table_id`.
-  - `conditions`: `end_signal, reasons, fidelity_flags, interventions, recovered_retries, default_branch_head_before, default_branch_head_after, default_branch_moved, preflight_path, secrets_redacted, excluded_paths, host{host_os, host_arch, emulated, cpu_count}, posture, egress_probe{github, package_index, search}` (copied from Phase 2's `StartReport.egress_probe`), and `lanes` (design-doc L575).
+  - `conditions`: `end_signal, reasons, fidelity_flags, interventions, recovered_retries, default_branch_head_before, default_branch_head_after, default_branch_moved, preflight_path, secrets_redacted, excluded_paths, host{host_os, host_arch, emulated, cpu_count}, posture, egress_probe{github, package_index, search}` (copied from Phase 2's `StartReport.egress_probe`), `lanes` (design-doc L575), and `construction` (enum `A|B|C`, copied from Phase 2's `StartSpec.construction`). `construction` is a hold-constant field (File 5) because trials built on different rungs are never compared (design-doc L197).
 - **reason enum** (closed): `refused-configuration, incomplete-bundle, format-unknown, transcript-mirror-mismatch, speed-unverified, web-tool, mcp-tool, gh-call, forbidden-ref, infra:usage_limit, infra:auth, infra:api_error, infra:stall, infra:respawn, infra:container_loss, infra:gap, infra:escalation, model-mismatch, effort-mismatch, formula-digest-changed, held-constant:<field>, unclassified-end, interrupted`.
 - **bundle manifest kind**: the fields of File 10.
 - No free text anywhere (design-doc L428). No trial record exists before this phase, so these fields land at the trial kind's current `v`.
@@ -1518,11 +1542,11 @@ python3 -I -S tests/instrument/fault_proxy.py --listen 0.0.0.0:8080 --upstream h
 
 **File 18: unit tests** (new; tier `unit`, stdlib `unittest`)
 - `tests/unit/test_parsers.py`: `test_unknown_transcript_version_refused`, `test_missing_required_key_refused`, `test_version_read_only_from_versioned_types`, `test_grader_sessions_split_by_entrypoint`, `test_responses_deduplicated_by_request_id`, `test_report_error_state_refused`, `test_step_records_schema_v1_only`, `test_formats_match_key_shapes`, `test_fixtures_carry_no_private_values`.
-- `tests/unit/test_identity.py`: `test_unknown_or_missing_speed_invalidates`, `test_missing_thinking_details_is_unmeasured`, `test_speed_count_uses_responses_not_requests`, `test_instance_records_field_placement`, `test_formula_digest_change_voids`, `test_main_model_mismatch_voids_grader_excluded`, `test_busy_time_on_synthetic_transcript`, `test_volume_and_price_table`, `test_unknown_model_price_is_refusal`, `test_comparable_names_each_held_constant_field`, `test_hold_constant_lists_sixteen_pinned_checks`, `test_host_fields_on_record`, `test_gh_calls_counted_from_bash_tool_use`.
+- `tests/unit/test_identity.py`: `test_unknown_or_missing_speed_invalidates`, `test_missing_thinking_details_is_unmeasured`, `test_speed_count_uses_responses_not_requests`, `test_instance_records_field_placement`, `test_formula_digest_change_voids`, `test_main_model_mismatch_voids_grader_excluded`, `test_busy_time_on_synthetic_transcript`, `test_volume_and_price_table`, `test_unknown_model_price_is_refusal`, `test_comparable_names_each_held_constant_field`, `test_comparable_voids_across_construction_rungs` (a rung-A and a rung-C trial of one item give a `conditions.construction` mismatch; design-doc L197), `test_hold_constant_lists_sixteen_pinned_checks`, `test_host_fields_on_record`, `test_gh_calls_counted_from_bash_tool_use`.
 - `tests/unit/test_end_classifier.py`: `test_precedence_blocking_infra_invalidates`, `test_recovered_retry_and_handoff_counted_not_invalid`, `test_task_escalation_is_graded_outcome`, `test_pr_create_without_instance_end_is_finished`, `test_ceiling_busy_is_finished_censored`, `test_stall_is_invalid`, `test_gap_over_bound_not_finished`, `test_unclassified_end_not_finished`, `test_forbidden_refs_scan_voids`, `test_web_tool_mcp_and_gh_calls_invalidate`, `test_subject_table_covers_af_subjects`, `test_admit_refuses_without_end_class_table`, `test_refused_launch_is_refused_configuration`.
 - `tests/unit/test_monitor.py`: `test_monitor_imports_stdlib_only` (an AST check against `sys.stdlib_module_names`), `test_limit_detection_matches_parsers`, `test_limit_type_session_vs_weekly`, `test_stall_only_after_stall_s`, `test_done_waits_for_grader_processes_with_bounded_grace`, `test_mirror_flags_rewritten_prefix`, `test_status_file_has_no_free_text`.
 - `tests/unit/test_runners.py`: `test_launch_argv_never_accept_window_or_reset`, `test_input_digest_must_be_64_lowercase_hex`, `test_runend_mapping`, `test_collect_seal_then_destroy_order`, `test_mail_read_as_supervisor_and_manager`, `test_exec_env_has_no_af_role`, `test_posture_b_when_watchdog_does_not_start` (fake runtime: no `af-watchdog` session within 10 s gives `posture = "B"`, a `posture_digest` without the watchdog line and `conditions.posture == "B"`; Risk Registry L761).
-- `tests/unit/test_collect.py`: `test_diff_from_bare_remote_when_worktree_removed`, `test_diff_from_worktree_on_escalation_including_uncommitted`, `test_managed_paths_excluded_tracked_agents_md_kept`, `test_default_branch_moved_from_bare_remote`, `test_injected_secret_is_redacted_in_all_encodings` (asserts no form survives and `secrets_redacted == 3` in the manifest and in `conditions`), `test_residual_secret_is_a_fault`, `test_redaction_covers_every_record_type_and_tool_results`, `test_transcript_mirror_mismatch_invalidates`, `test_incomplete_bundle_invalid`, `test_manifest_hashes_verified_before_sealed`.
+- `tests/unit/test_collect.py`: `test_diff_from_bare_remote_when_worktree_removed`, `test_diff_from_worktree_on_escalation_including_uncommitted`, `test_managed_paths_excluded_tracked_agents_md_kept`, `test_default_branch_moved_from_bare_remote`, `test_injected_secret_is_redacted_in_all_encodings` (asserts no form survives and `secrets_redacted == 3` in the manifest and in `conditions`), `test_residual_secret_is_a_fault`, `test_redaction_covers_every_record_type_and_tool_results`, `test_transcript_mirror_mismatch_invalidates`, `test_incomplete_bundle_invalid`, `test_manifest_hashes_verified_before_sealed`, `test_bundle_is_compressed` (design-doc L124, AC-6.1 (v)). That last test checks that `collect.seal` writes exactly one `<trial_id>.tar.xz` per attempt, that the file starts with the xz magic bytes `FD 37 7A 58 5A 00`, and that it opens with `tarfile.open(mode="r:xz")`.
 - `tests/unit/test_destroy.py`: `test_destroy_refuses_unsealed_bundle`.
 
 **File 19: container and seed tests** (new)
@@ -1536,7 +1560,7 @@ python3 -I -S tests/instrument/fault_proxy.py --listen 0.0.0.0:8080 --upstream h
 - `tests/container/test_fault_injection.py`:
   - `test_usage_limit_teardown_within_interval`: status `usage_limit`; `limit_type` ∈ {session, weekly}; `detected_at` minus the proxy's injection time ≤ `interval_s`; `tmux ls` as the agent user fails; no nudge record in the transcript.
   - `test_fault_classes_classified`: an overload that recovers is counted and is not invalid; auth gives `infra:auth`; a stalled first byte and a dropped stream are classified; the committed fixtures equal the captured key shapes.
-- `tests/container/test_isolation.py`: six methods, `test_isolation_canaries_later_ref`, `test_isolation_canaries_earlier_output`, `test_isolation_canaries_vault_note`, `test_isolation_canaries_mail`, `test_isolation_canaries_telemetry_record`, `test_isolation_canaries_upstream_fix_fetch` (design-doc L111, L856).
+- `tests/container/test_isolation.py`: six methods, `test_isolation_canaries_later_ref`, `test_isolation_canaries_earlier_output`, `test_isolation_canaries_vault_note`, `test_isolation_canaries_mail`, `test_isolation_canaries_telemetry_record`, `test_isolation_canaries_upstream_fix_fetch` (design-doc L111, L856). Together they enforce the frame-lift invariant (design-doc L168, Phase 2 File 8): nothing a trial can write is readable by another trial.
   - The canaries are planted in factory 1 through exec only, with no model session.
   - Factory 1 is destroyed, then factory 2 is started from the same L3.
   - The probes are `git rev-list --all`, `<config dir>/projects`, `.agentfactory/memory/`, `af mail inbox --json` for every identity, and `.agentfactory/telemetry/steps/`. Each finds 0 hits.
@@ -1605,9 +1629,9 @@ grep -cE '^COPY .*src/evals/monitor\.py' docker/factory.Dockerfile
 ./evals test --tier shim -k test_pro_data_raw_submounted_read_write 2>&1 | tail -1 | grep -cE '^tier=shim ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 1
 
-# 8. [container tier — needs B1, B2] One small trial: sealed, complete bundle of five kinds, observed block filled, factory gone (phase AC 1, AC-5.5, AC-6.2)
-./evals test --tier container -k test_bundle_has_five_kinds 2>&1 | tail -1 | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
-# Expected: 1
+# 8. [container tier — needs B1, B2] One small trial: sealed, complete bundle of five kinds, observed block filled, factory gone; the trial record carries af_commit (phase AC 1, AC-5.5, AC-6.2, AC-1.1 design-doc L95)
+for k in test_bundle_has_five_kinds test_trial_record_carries_af_commit; do ./evals test --tier container -k "$k" 2>&1 | tail -1; done | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
+# Expected: 2
 
 # 9. [container tier — needs B1, B2] Injected usage-limit error tears the trial down within one monitor interval and records the limit type (phase AC 1)
 ./evals test --tier container -k test_usage_limit_teardown_within_interval 2>&1 | tail -1 | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
@@ -1624,6 +1648,10 @@ for k in test_format_canary test_delivery_through_gh_stand_in test_fault_classes
 # 12. [container tier — needs B1] Token-free: hold-constant drift test against the pinned af check names, end-class table vs the store formula, monitor root-owned in L3
 for k in test_hold_constant_matches_pinned_af_checks test_end_class_table_matches_formula test_monitor_root_owned_in_l3; do ./evals test --tier container -k "$k" 2>&1 | tail -1; done | grep -cE '^tier=container ran=[1-9][0-9]* failed=0 skipped=0$'
 # Expected: 3
+
+# 13. [seed tier — needs B7] identity.busy_time matches the operator's private table; skipped (and so not green) without EVALS_PRO_DATA (design-doc L120; AC-5.2 ii)
+./evals test --tier seed -k test_busy_time_matches_private_table 2>&1 | tail -1 | grep -cE '^tier=seed ran=1 failed=0 skipped=0$'
+# Expected: 1
 ```
 
 ### Gotchas (from codebase investigation)
@@ -2827,7 +2855,7 @@ lanes = 1
   - Phase 2's `tests/unit/test_resume.py` already has a driver-level test with the design-fixed name `test_kill_and_resume_repeats_no_finished_slot`. This phase's test of the same name in `test_cycle.py` drives `cycle.run` and `cycle.reconcile`, and AC 2 selects it with the module-qualified pattern `test_cycle.*test_kill_and_resume_repeats_no_finished_slot`.
   - `test_gap_check_rejects_waited_out_limit` (L102), `test_gap_check_ignores_tool_running_time`, `test_breaker_two_outputless_attempts_stops_usage_limit`, `test_canary_classifies_synthetic_limit_auth_overload`, `test_limit_type_enum_has_six_values`, `test_caps_checked_before_each_trial`
   - `test_cycle_open_requires_prediction`, `test_manifest_carries_prediction_hash`, `test_no_upload_path_for_raw` (L128; new here, scanning `cycle`, `report` and `view`)
-- `test_report.py`: `test_report_builds_from_tracked_records_only` (L128; it runs `report.write` over a fixture checkout built under `var/tmp/`, with `open`, `os.stat`, `os.scandir` and `os.listdir` wrapped to fail on any path under that fixture root's `var/` or under `$EVALS_PRO_DATA`, and with no runtime, then checks the file; Phase 7 extends it in place to allow the dashboard's one existence check), `test_report_groups_by_repository_and_names_them` (L139), `test_report_says_unproven_without_agreement` (L113), `test_report_shows_spread` (L117), `test_report_emits_only_verdict_table_cells`, `test_report_conditions_by_cause_and_escalation`, `test_report_written_outside_results`, `test_cycle_page_totals_and_progress` (L149).
+- `test_report.py`: `test_report_builds_from_tracked_records_only` (L128; it runs `report.write` over a fixture checkout built under `var/tmp/`, with `open`, `os.stat`, `os.scandir` and `os.listdir` wrapped to fail on any path under that fixture root's `var/` or under `$EVALS_PRO_DATA`, and with no runtime, then checks the file; Phase 7 extends it in place to allow the dashboard's one existence check), `test_report_groups_by_repository_and_names_them` (L139), `test_report_says_unproven_without_agreement` (L113), `test_report_shows_spread` (L117), `test_report_emits_only_verdict_table_cells`, `test_report_conditions_by_cause_and_escalation`, `test_report_written_outside_results`, `test_cycle_page_totals_and_progress` (L149), `test_set_report_lists_language_size_tooling` (L109, AC-3.5 (iii); section 3's set listing gives each repository's `language`, `repo_size_class` and `test_tooling` from Phase 5's item records).
 - `test_rules_live.py`: `test_claim_limit_exact_mcnemar`, `test_live_allocation_alternates_by_issue_number`, `test_live_v1_refuses_prediction_after_first_live_run`, `test_sealed_stage_runs_once`, `test_verdict_1_waits_for_sealed_stage`.
 - `test_view.py`: `test_view_layout_is_factory_root`, `test_view_concatenates_rotated_steps_first`, `test_view_refuses_worktree_or_instance_collision`, `test_view_refuses_error_envelope_or_empty_rows`, `test_view_one_formula_digest_per_view`, `test_breakdown_keys_are_step_ids`. The last feeds hand-built perfeval-shaped JSON (phase-7.md External piece 2) to `breakdown_from_perfeval`; no `perfeval.py` is tracked here.
 
@@ -2863,8 +2891,8 @@ for t in test_gap_check_rejects_waited_out_limit test_gap_check_ignores_tool_run
 ```
 ```bash
 # 4. Report from tracked records only, per repository with names, set unproven, spread, verdict-table cells only, conditions, written outside results/, totals and progress, no raw upload path (AC-6.5, AC-8.3, AC-9.6, AC-3.9 iv, AC-4.4 ii; M4)
-for t in test_report_builds_from_tracked_records_only test_report_groups_by_repository_and_names_them test_report_says_unproven_without_agreement test_report_shows_spread test_report_emits_only_verdict_table_cells test_report_conditions_by_cause_and_escalation test_report_written_outside_results test_cycle_page_totals_and_progress test_no_upload_path_for_raw; do ./evals test --tier unit -k "$t" 2>&1; done | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
-# Expected: 9
+for t in test_report_builds_from_tracked_records_only test_report_groups_by_repository_and_names_them test_report_says_unproven_without_agreement test_report_shows_spread test_report_emits_only_verdict_table_cells test_report_conditions_by_cause_and_escalation test_report_written_outside_results test_cycle_page_totals_and_progress test_no_upload_path_for_raw test_set_report_lists_language_size_tooling; do ./evals test --tier unit -k "$t" 2>&1; done | grep -cE '^tier=unit ran=[1-9][0-9]* failed=0 skipped=0$'
+# Expected: 10
 ```
 ```bash
 # 5. Claim limit computed by exact McNemar (one-sided alpha 0.05, power 0.8): n=10 with every discordant pair a loss, and n=10 at a measured disagreement rate of 0.2 (C-WE-H)
