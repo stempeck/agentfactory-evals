@@ -3,8 +3,8 @@
     "manager"
   ],
   "fidelity": "on",
-  "improvement": "default",
-  "quality": "default",
+  "improvement": "off",
+  "quality": "off",
   "recovery": {
     "enabled": true,
     "context_threshold_pct": 85,
@@ -26,9 +26,9 @@
     "bound_tokens": 262144,
     "handoff_pct": 75
   },
-  "telemetry": "default",
+  "telemetry": "on",
   "tokenomics": {
-    "enabled": "default",
+    "enabled": "off",
     "budget": "default",
     "thrift": "default",
     "dispatch": "default",

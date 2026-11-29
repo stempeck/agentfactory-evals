@@ -35,16 +35,6 @@
       "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
       "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
     },
-    "fable-5": {
-      "ANTHROPIC_MODEL": "claude-fable-5",
-      "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
-      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
-    },
-    "fable-5-2": {
-      "ANTHROPIC_MODEL": "claude-fable-5-2",
-      "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
-      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
-    },
     "lmstudio": {
       "AF_BACKEND_POOL_TOKENS": "262144",
       "AF_DISABLE_PARALLEL_SUBAGENTS": "1",
@@ -63,6 +53,26 @@
       "CLAUDE_CODE_EFFORT_LEVEL": "medium",
       "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "262144",
       "CLAUDE_STREAM_IDLE_TIMEOUT_MS": "1800000"
+    },
+    "fable-5": {
+      "ANTHROPIC_MODEL": "claude-fable-5",
+      "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
+      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
+    },
+    "fable-5-2": {
+      "ANTHROPIC_MODEL": "claude-fable-5-2",
+      "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
+      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
+    },
+    "fable-5-2-high": {
+      "ANTHROPIC_MODEL": "claude-fable-5-2",
+      "CLAUDE_CODE_EFFORT_LEVEL": "high",
+      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
+    },
+    "fable-5-2-medium": {
+      "ANTHROPIC_MODEL": "claude-fable-5-2",
+      "CLAUDE_CODE_EFFORT_LEVEL": "medium",
+      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
     },
     "opus-4-8": {
       "ANTHROPIC_MODEL": "claude-opus-4-8",
@@ -87,18 +97,36 @@
       "CLAUDE_CODE_EFFORT_LEVEL": "high",
       "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
     },
+    "opus-5-5-medium": {
+      "ANTHROPIC_MODEL": "claude-opus-5-5",
+      "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
+      "CLAUDE_CODE_EFFORT_LEVEL": "medium",
+      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
+    },
     "sonnet-5-5": {
       "ANTHROPIC_MODEL": "claude-sonnet-5-5",
       "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
       "CLAUDE_CODE_EFFORT_LEVEL": "xhigh",
       "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
+    },
+    "sonnet-5-5-high": {
+      "ANTHROPIC_MODEL": "claude-sonnet-5-5",
+      "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
+      "CLAUDE_CODE_EFFORT_LEVEL": "high",
+      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
+    },
+    "sonnet-5-5-medium": {
+      "ANTHROPIC_MODEL": "claude-sonnet-5-5",
+      "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "500000",
+      "CLAUDE_CODE_EFFORT_LEVEL": "medium",
+      "CLAUDE_CODE_MAX_CONTEXT_TOKENS": "1000000"
     }
   },
   "agents": {
-    "design": "fable-5-2",
+    "design": "fable-5-2-high",
     "design-plan-impl": "opus-5-5",
-    "design-v3": "fable-5-2",
-    "design-v7": "fable-5-2",
+    "design-v3": "fable-5-2-high",
+    "design-v7": "fable-5-2-high",
     "fable-implement": "opus-5-5-high",
     "fable-increment": "opus-5-5",
     "fable-review": "opus-5-5",
@@ -106,7 +134,7 @@
     "gherkin-breakdown": "opus-5-5",
     "github-issue": "opus-5-5",
     "investigate": "opus-5-5",
-    "manager": "fable-5-2",
+    "manager": "fable-5-2-high",
     "mergepatrol": "opus-5-5",
     "minimalworker": "opus-5-5",
     "rapid-implement": "opus-5-5-high",
