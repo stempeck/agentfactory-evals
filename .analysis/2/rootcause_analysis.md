@@ -610,7 +610,7 @@ AF_COMMIT=637fa50742220c38b8a413413664b1eca8bb5a77
 CLAUDE_CODE_VERSION=2.1.322
 SWEBENCH_VERSION=5.0.2
 SWEBENCH_COMMIT=02e7a74ffd0b707aab73d203fe87bdc7c76afc8e
-AF_BASE_IMAGE=ubuntu:24.04@sha256:<digest recorded at first build>
+AF_BASE_IMAGE='ubuntu:24.04@sha256:REPLACE_WITH_DIGEST_AT_FIRST_BUILD'
 ```
 
 `images/af-layer/Dockerfile` fails the build unless the checkout is exactly the pin:
